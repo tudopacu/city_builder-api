@@ -35,11 +35,13 @@ func GetNews(ctx context.Context, page, pageSize int) ([]dto.News, int64, error)
 			return newsCacheEntry{}, fmt.Errorf("failed to count news")
 		}
 
-		// Calculate offset
+		// Skip offsets beyond the available rows before multiplying a large page number.
+		if int64(page-1) > totalCount/int64(pageSize) {
+			return newsCacheEntry{News: []dto.News{}, TotalCount: totalCount}, nil
+		}
 		offset := (page - 1) * pageSize
 
-		// Get paginated news ordered by created_at descending (most recent first)
-		if err := database.DB.WithContext(ctx).Order("created_at DESC").Limit(pageSize).Offset(offset).Find(&newsModels).Error; err != nil {
+		if err := database.DB.WithContext(ctx).Order("created_at DESC, id DESC").Limit(pageSize).Offset(offset).Find(&newsModels).Error; err != nil {
 			log.Default().Println("failed to fetch news", err)
 			return newsCacheEntry{}, fmt.Errorf("failed to fetch news")
 		}

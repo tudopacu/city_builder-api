@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -84,6 +85,27 @@ func TestGetNewsPaginatesNewestFirstAndCachesEachPageAndSize(t *testing.T) {
 	}
 }
 
+func TestGetNewsBreaksTimestampTiesAcrossPages(t *testing.T) {
+	newServiceTestCache(t)
+	db := newNewsServiceTestDB(t, 11)
+	execServiceTestSQL(t, db, `UPDATE news SET created_at = '2025-01-01 00:00:00'`)
+	for page := 1; page <= 2; page++ {
+		news, count, err := GetNews(context.Background(), page, 10)
+		wantSize := 10
+		if page == 2 {
+			wantSize = 1
+		}
+		if err != nil || count != 11 || len(news) != wantSize {
+			t.Fatalf("page %d: size %d, total %d, error %v", page, len(news), count, err)
+		}
+		for i, item := range news {
+			if want := uint(11 - (page-1)*10 - i); item.ID != want {
+				t.Fatalf("page %d, item %d: ID %d, want %d", page, i, item.ID, want)
+			}
+		}
+	}
+}
+
 func TestGetNewsHandlesEmptyPages(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -91,6 +113,7 @@ func TestGetNewsHandlesEmptyPages(t *testing.T) {
 	}{
 		{"empty database", 0, 1},
 		{"beyond last page", 5, 4},
+		{"very large page", 5, math.MaxInt},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			newServiceTestCache(t)

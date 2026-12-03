@@ -1,7 +1,6 @@
 package controllers
 
 import (
-	"API/api/dto/requests"
 	"API/api/dto/responses"
 	"API/api/services"
 	"net/http"
@@ -29,21 +28,4 @@ func GetPlayerInventories(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"player_inventory": responses.PlayerInventoryResponse{PlayerInventories: inventoryDTOs, TotalQuantity: totalQuantity, TotalCapacity: totalCapacity}})
-}
-
-func AddInventoryItem(c *gin.Context) {
-	playerID, ok := requirePlayerID(c)
-	if !ok {
-		return
-	}
-
-	var request requests.AddInventoryItemRequest
-
-	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
-		return
-	}
-
-	statusCode, response := services.AddInventoryItem(playerID, request)
-	c.JSON(statusCode, response)
 }

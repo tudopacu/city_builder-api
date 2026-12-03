@@ -16,46 +16,67 @@ import (
 )
 
 func StartProduction(playerID, playerBuildingID, buildingProductionID uint) (int, *responses.StartProductionResponse, error) {
-	// Another player's building is reported as not found, the same as a missing one.
-	var playerBuilding models.PlayerBuilding
-	if err := database.DB.Where("player_id = ?", playerID).First(&playerBuilding, playerBuildingID).Error; err != nil {
-		log.Default().Printf("player building not found, id %d: %s", playerBuildingID, err)
-		return http.StatusNotFound, nil, fmt.Errorf("player building not found")
-	}
-
+	statusCode := http.StatusInternalServerError
 	var buildingProduction models.BuildingProduction
-	if err := database.DB.Preload("Item").First(&buildingProduction, buildingProductionID).Error; err != nil {
-		log.Default().Printf("building production not found, id %d: %s", buildingProductionID, err)
-		return http.StatusNotFound, nil, fmt.Errorf("building production not found")
-	}
+	var entry models.PlayerBuildingProduction
+	var currentTimestamp time.Time
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		// The building is the production slot, including when it has no jobs yet.
+		// Hold its lock through the active-job check and insert for every recipe.
+		var playerBuilding models.PlayerBuilding
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("player_id = ?", playerID).First(&playerBuilding, playerBuildingID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				statusCode = http.StatusNotFound
+				return fmt.Errorf("player building not found")
+			}
+			return fmt.Errorf("failed to load player building: %w", err)
+		}
 
-	if buildingProduction.BuildingID != playerBuilding.BuildingID {
-		return http.StatusBadRequest, nil, fmt.Errorf("building production does not belong to this building")
-	}
+		if err := tx.Preload("Item").First(&buildingProduction, buildingProductionID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				statusCode = http.StatusNotFound
+				return fmt.Errorf("building production not found")
+			}
+			return fmt.Errorf("failed to load building production: %w", err)
+		}
+		if buildingProduction.BuildingID != playerBuilding.BuildingID {
+			statusCode = http.StatusBadRequest
+			return fmt.Errorf("building production does not belong to this building")
+		}
 
-	var existing models.PlayerBuildingProduction
-	err := database.DB.Where(
-		"player_id = ? AND player_building_id = ? AND building_production_id = ? AND status IN ('PENDING','DONE')",
-		playerID, playerBuildingID, buildingProductionID,
-	).First(&existing).Error
-	if err == nil {
-		return http.StatusConflict, nil, fmt.Errorf("production already in progress")
-	}
+		// The first snapshot read happened after acquiring the building lock, so
+		// it includes any job committed by the preceding start request. The slot
+		// remains occupied until collection, regardless of the requested recipe.
+		var existing models.PlayerBuildingProduction
+		err := tx.Where(
+			"player_id = ? AND player_building_id = ? AND status IN ('PENDING','DONE')",
+			playerID, playerBuildingID,
+		).First(&existing).Error
+		if err == nil {
+			statusCode = http.StatusConflict
+			return fmt.Errorf("production already in progress")
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("failed to check active production: %w", err)
+		}
 
-	currentTimestamp := time.Now()
-	endTime := currentTimestamp.Add(time.Duration(buildingProduction.ProductionTimeSeconds) * time.Second)
-
-	entry := models.PlayerBuildingProduction{
-		PlayerID:             playerID,
-		PlayerBuildingID:     playerBuildingID,
-		BuildingProductionID: buildingProductionID,
-		EndTime:              endTime,
-		Status:               "PENDING",
-	}
-
-	if err := database.DB.Create(&entry).Error; err != nil {
-		log.Default().Printf("failed to create building current production: %s", err)
-		return http.StatusInternalServerError, nil, fmt.Errorf("failed to start production")
+		currentTimestamp = time.Now()
+		entry = models.PlayerBuildingProduction{
+			PlayerID:             playerID,
+			PlayerBuildingID:     playerBuildingID,
+			BuildingProductionID: buildingProductionID,
+			EndTime:              currentTimestamp.Add(time.Duration(buildingProduction.ProductionTimeSeconds) * time.Second),
+			Status:               "PENDING",
+		}
+		return tx.Create(&entry).Error
+	})
+	if err != nil {
+		if statusCode == http.StatusInternalServerError {
+			log.Default().Printf("failed to start production for player_building_id %d: %s", playerBuildingID, err)
+			return statusCode, nil, fmt.Errorf("failed to start production")
+		}
+		return statusCode, nil, err
 	}
 
 	return http.StatusCreated, &responses.StartProductionResponse{

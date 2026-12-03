@@ -12,6 +12,15 @@ import (
 )
 
 func InitRouter() {
+	r := newRouter()
+	addr := ":8081"
+	log.Printf("listening on %s", addr)
+	if err := r.Run(addr); err != nil {
+		return
+	}
+}
+
+func newRouter() *gin.Engine {
 	s := &authentication.Server{}
 	r := gin.Default()
 
@@ -37,7 +46,6 @@ func InitRouter() {
 	game.GET("/get_player_population/:map_id", controllers.GetPlayerPopulation)
 	game.POST("/add_building", controllers.AddPlayerBuilding)
 	game.DELETE("/remove_player_building/:player_building_id", controllers.DeletePlayerBuilding)
-	game.POST("/add_inventory_item", controllers.AddInventoryItem)
 	game.POST("/start_production/:player_building_id/:building_production_id", controllers.StartBuildingProduction)
 	game.PUT("/collect_production/:player_building_id/:building_production_id", controllers.CollectBuildingProduction)
 
@@ -54,10 +62,5 @@ func InitRouter() {
 
 	r.GET("/news", controllers.GetNews)
 
-	addr := ":8081"
-	log.Printf("listening on %s", addr)
-	err := r.Run(addr)
-	if err != nil {
-		return
-	}
+	return r
 }

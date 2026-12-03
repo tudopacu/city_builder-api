@@ -134,7 +134,8 @@ type controllerTestCache struct {
 func newControllerTestCache(t *testing.T) *controllerTestCache {
 	t.Helper()
 	cache := &controllerTestCache{values: make(map[string]string), writes: make(chan struct{}, 1)}
-	client := redis.NewClient(&redis.Options{Addr: "unused:6379"})
+	// An IP avoids DNS during the client's endpoint detection, before hooks run.
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:6379"})
 	client.AddHook(cache)
 	previousClient := redisClient.RDB
 	redisClient.RDB = client

@@ -46,7 +46,7 @@ func useAuthenticationServiceTestSecret(t *testing.T) {
 func TestRegisterCreatesPlayerWithTrimmedUsernameAndHashedPassword(t *testing.T) {
 	db := newAuthenticationServiceTestDB(t)
 	status, response := Register(requests.PlayerRegistrationRequest{
-		Username: "  builder  ", Email: "builder@example.com", Password: "correct-password",
+		Username: "  builder  ", Email: "builder@example.com", Password: "correct-password", AcceptedTerms: true,
 	})
 	if status != http.StatusOK || response.Error != "" || !reflect.DeepEqual(response.Player, &dto.Player{Id: 1, Username: "builder"}) {
 		t.Fatalf("Register = (%d, %+v)", status, response)
@@ -78,7 +78,8 @@ func TestRegisterRejectsInvalidInputsWithoutCreatingPlayer(t *testing.T) {
 		{"missing email", requests.PlayerRegistrationRequest{Username: "builder", Password: "secret"}, http.StatusBadRequest, "Invalid request"},
 		{"missing password", requests.PlayerRegistrationRequest{Username: "builder", Email: "builder@example.com"}, http.StatusBadRequest, "Invalid request"},
 		{"invalid email", requests.PlayerRegistrationRequest{Username: "builder", Email: "not-an-email", Password: "secret"}, http.StatusBadRequest, "Invalid email format"},
-		{"unhashable password", requests.PlayerRegistrationRequest{Username: "builder", Email: "builder@example.com", Password: strings.Repeat("p", 73)}, http.StatusInternalServerError, "Internal error"},
+		{"unchecked agreement", requests.PlayerRegistrationRequest{Username: "builder", Email: "builder@example.com", Password: "secret"}, http.StatusBadRequest, "Agree to the Terms of Service and acknowledge the Privacy Policy to register"},
+		{"unhashable password", requests.PlayerRegistrationRequest{Username: "builder", Email: "builder@example.com", Password: strings.Repeat("p", 73), AcceptedTerms: true}, http.StatusInternalServerError, "Internal error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newAuthenticationServiceTestDB(t)
@@ -123,7 +124,7 @@ func TestRegisterReturnsStorageErrors(t *testing.T) {
 				execServiceTestSQL(t, db, `DROP TABLE players`)
 			}
 			status, response := Register(requests.PlayerRegistrationRequest{
-				Username: "builder", Email: "builder@example.com", Password: "correct-password",
+				Username: "builder", Email: "builder@example.com", Password: "correct-password", AcceptedTerms: true,
 			})
 			if status != tc.status || response.Error != tc.error || response.Player != nil {
 				t.Fatalf("Register = (%d, %+v), want (%d, %q)", status, response, tc.status, tc.error)

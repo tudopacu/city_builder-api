@@ -2,10 +2,6 @@ package services
 
 import (
 	"API/api/dto"
-	"API/api/dto/requests"
-	"errors"
-	"fmt"
-	"net/http"
 	"reflect"
 	"testing"
 
@@ -41,22 +37,6 @@ func newPlayerInventoryServiceTestDB(t *testing.T) *gorm.DB {
 			VALUES (100, 10, 7, 5), (101, 10, 8, 4), (200, 20, 7, 12)`,
 	)
 	return db
-}
-
-type serviceInventoryItemRow struct {
-	ID                uint
-	PlayerInventoryID uint
-	ItemID            uint
-	Quantity          int
-}
-
-func readServiceInventoryItems(t *testing.T, db *gorm.DB) []serviceInventoryItemRow {
-	t.Helper()
-	var rows []serviceInventoryItemRow
-	if err := db.Table("player_inventory_items").Order("id ASC").Find(&rows).Error; err != nil {
-		t.Fatal(err)
-	}
-	return rows
 }
 
 func TestGetPlayerInventoriesFiltersPlayerAndMapAndTotalsContents(t *testing.T) {
@@ -113,149 +93,6 @@ func TestGetPlayerInventoriesReturnsQueryAndPreloadErrorsWithoutPartialResults(t
 				t.Fatalf("failure returned partial results: (%+v, %d, %d)", inventories, quantity, capacity)
 			}
 		})
-	}
-}
-
-func TestLoadInventoryWithAssociationsLoadsBuildingAndItemDetails(t *testing.T) {
-	newPlayerInventoryServiceTestDB(t)
-	inventory, err := loadInventoryWithAssociations(10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if inventory.ID != 10 || inventory.PlayerID != 1 || inventory.PlayerBuilding.ID != 100 ||
-		inventory.PlayerBuilding.Building.Name != "Warehouse" || inventory.PlayerBuilding.Building.Category.Name != "Storage" ||
-		inventory.PlayerBuilding.BuildingLevel.Level != 2 {
-		t.Fatalf("inventory building associations not loaded: %+v", inventory)
-	}
-	if len(inventory.InventoryItems) != 2 {
-		t.Fatalf("inventory items = %+v, want two entries", inventory.InventoryItems)
-	}
-	items := map[uint]string{7: "Wood", 8: "Stone"}
-	for _, entry := range inventory.InventoryItems {
-		if entry.Item.ID != entry.ItemID || entry.Item.Name != items[entry.ItemID] {
-			t.Fatalf("item association not loaded: %+v", entry)
-		}
-	}
-}
-
-func TestAddInventoryItemCreatesOrIncrementsEntryUpToCapacity(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		itemID uint
-	}{
-		{"new item", 9},
-		{"existing item", 7},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db := newPlayerInventoryServiceTestDB(t)
-			status, response := AddInventoryItem(1, requests.AddInventoryItemRequest{
-				InventoryID: 10, ItemID: tc.itemID, Quantity: 11,
-			})
-			if status != http.StatusOK || response.Error != "" || response.PlayerInventory == nil {
-				t.Fatalf("AddInventoryItem = (%d, %+v)", status, response)
-			}
-			wantRows := []serviceInventoryItemRow{{100, 10, 7, 5}, {101, 10, 8, 4}, {200, 20, 7, 12}}
-			wantInventory := dto.PlayerInventory{ID: 10, PlayerBuildingID: 100, Capacity: 20,
-				Items: []dto.PlayerInventoryItem{{ID: 100, ItemID: 7, Quantity: 5}, {ID: 101, ItemID: 8, Quantity: 4}}}
-			if tc.itemID == 7 {
-				wantRows[0].Quantity = 16
-				wantInventory.Items[0].Quantity = 16
-			} else {
-				var added serviceInventoryItemRow
-				if err := db.Table("player_inventory_items").Where("player_inventory_id = ? AND item_id = ?", 10, 9).First(&added).Error; err != nil {
-					t.Fatal(err)
-				}
-				if added.ID == 0 {
-					t.Fatal("new entry has no generated ID")
-				}
-				wantRows = append(wantRows, serviceInventoryItemRow{added.ID, 10, 9, 11})
-				wantInventory.Items = append(wantInventory.Items, dto.PlayerInventoryItem{ID: added.ID, ItemID: 9, Quantity: 11})
-			}
-			if !reflect.DeepEqual(response.PlayerInventory, &wantInventory) {
-				t.Fatalf("returned inventory = %+v, want %+v", response.PlayerInventory, wantInventory)
-			}
-			if rows := readServiceInventoryItems(t, db); !reflect.DeepEqual(rows, wantRows) {
-				t.Fatalf("stored entries = %+v, want %+v", rows, wantRows)
-			}
-		})
-	}
-}
-
-func TestAddInventoryItemRejectsMissingOwnershipAndCapacityViolationsWithoutWrites(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		playerID uint
-		request  requests.AddInventoryItemRequest
-		status   int
-		error    string
-	}{
-		{"missing inventory", 1, requests.AddInventoryItemRequest{InventoryID: 99, ItemID: 7, Quantity: 1}, http.StatusNotFound, "inventory not found"},
-		{"wrong owner", 2, requests.AddInventoryItemRequest{InventoryID: 10, ItemID: 7, Quantity: 1}, http.StatusForbidden, "inventory does not belong to player"},
-		{"missing item", 1, requests.AddInventoryItemRequest{InventoryID: 10, ItemID: 99, Quantity: 1}, http.StatusNotFound, "item not found"},
-		{"existing item over capacity", 1, requests.AddInventoryItemRequest{InventoryID: 10, ItemID: 7, Quantity: 12}, http.StatusBadRequest, "not enough capacity: available 11, requested 12"},
-		{"new item over capacity", 1, requests.AddInventoryItemRequest{InventoryID: 10, ItemID: 9, Quantity: 12}, http.StatusBadRequest, "not enough capacity: available 11, requested 12"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db := newPlayerInventoryServiceTestDB(t)
-			before := readServiceInventoryItems(t, db)
-			status, response := AddInventoryItem(tc.playerID, tc.request)
-			if status != tc.status || response.Error != tc.error || response.PlayerInventory != nil {
-				t.Fatalf("AddInventoryItem = (%d, %+v), want (%d, %q)", status, response, tc.status, tc.error)
-			}
-			if after := readServiceInventoryItems(t, db); !reflect.DeepEqual(after, before) {
-				t.Fatalf("rejected operation changed entries: before %+v, after %+v", before, after)
-			}
-		})
-	}
-}
-
-func TestAddInventoryItemReturnsWriteErrorsWithoutChangingEntries(t *testing.T) {
-	for _, tc := range []struct {
-		name, operation string
-		itemID          uint
-		error           string
-	}{
-		{"create", "INSERT", 9, "failed to add inventory item"},
-		{"update", "UPDATE", 7, "failed to update inventory item"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			db := newPlayerInventoryServiceTestDB(t)
-			before := readServiceInventoryItems(t, db)
-			execServiceTestSQL(t, db, fmt.Sprintf(`CREATE TRIGGER reject_inventory_item_write
-				BEFORE %s ON player_inventory_items
-				BEGIN SELECT RAISE(ABORT, 'write rejected by test'); END`, tc.operation))
-			status, response := AddInventoryItem(1, requests.AddInventoryItemRequest{
-				InventoryID: 10, ItemID: tc.itemID, Quantity: 1,
-			})
-			if status != http.StatusInternalServerError || response.Error != tc.error || response.PlayerInventory != nil {
-				t.Fatalf("AddInventoryItem = (%d, %+v), want write failure %q", status, response, tc.error)
-			}
-			if after := readServiceInventoryItems(t, db); !reflect.DeepEqual(after, before) {
-				t.Fatalf("failed write changed entries: before %+v, after %+v", before, after)
-			}
-		})
-	}
-}
-
-func TestAddInventoryItemReturnsReloadFailureWithoutSuccessPayload(t *testing.T) {
-	db := newPlayerInventoryServiceTestDB(t)
-	loads := 0
-	if err := db.Callback().Query().Before("gorm:query").Register("test:fail_inventory_reload", func(tx *gorm.DB) {
-		if tx.Statement.Table == "player_inventories" {
-			loads++
-			if loads == 2 {
-				tx.AddError(errors.New("database read failed during reload"))
-			}
-		}
-	}); err != nil {
-		t.Fatal(err)
-	}
-	status, response := AddInventoryItem(1, requests.AddInventoryItemRequest{InventoryID: 10, ItemID: 9, Quantity: 1})
-	if status != http.StatusInternalServerError || response.Error != "failed to reload inventory" || response.PlayerInventory != nil {
-		t.Fatalf("AddInventoryItem = (%d, %+v), want reload failure", status, response)
-	}
-	if loads != 2 {
-		t.Fatalf("inventory query count = %d, want initial load and reload", loads)
 	}
 }
 

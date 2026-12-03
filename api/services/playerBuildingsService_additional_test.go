@@ -200,6 +200,29 @@ func TestAddPlayerBuildingRejectsNegativeCoordinates(t *testing.T) {
 	}
 }
 
+func TestAddPlayerBuildingRequiresMapBeforePlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name, setup, message string
+		status               int
+	}{
+		{"missing map", "DELETE FROM maps", "map not found", http.StatusNotFound},
+		{"map query failure", "DROP TABLE maps", "failed to place building", http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newBuildingTestDB(t)
+			execBuildingTestSQL(t, db, tc.setup)
+			before := snapshotBuildingTest(t, db)
+			status, response := AddPlayerBuilding(1, buildingTestRequest())
+			if status != tc.status || response.Error != tc.message || response.PlayerBuilding != nil {
+				t.Fatalf("status=%d, response=%+v", status, response)
+			}
+			if !reflect.DeepEqual(snapshotBuildingTest(t, db), before) {
+				t.Fatal("failed map lookup changed buildings or inventory")
+			}
+		})
+	}
+}
+
 func TestAddPlayerBuildingValidatesRectangularFootprint(t *testing.T) {
 	for _, tc := range []struct {
 		name, terrainChange, wantError string

@@ -96,7 +96,7 @@ func TestAuthenticationControllersRejectInvalidJSON(t *testing.T) {
 func TestHandleRegisterCreatesPlayerWithoutExposingCredentials(t *testing.T) {
 	db := newAuthenticationControllerTestDB(t)
 	response := performControllerRequest(http.MethodPost, "/register", "/register",
-		`{"username":"  builder  ","email":"builder@example.com","password":"correct-password"}`, HandleRegister)
+		`{"username":"  builder  ","email":"builder@example.com","password":"correct-password","acceptedTerms":true}`, HandleRegister)
 	assertControllerJSON(t, response, http.StatusOK, `{"player":{"id":1,"username":"builder"}}`)
 
 	var player models.Player
@@ -122,6 +122,10 @@ func TestHandleRegisterPropagatesValidationErrors(t *testing.T) {
 		{name: "missing password", body: `{"username":"builder","email":"builder@example.com"}`, want: "Invalid request"},
 		{name: "missing email", body: `{"username":"builder","password":"secret"}`, want: "Invalid request"},
 		{name: "invalid email", body: `{"username":"builder","email":"not-an-email","password":"secret"}`, want: "Invalid email format"},
+		{name: "missing agreement", body: `{"username":"builder","email":"builder@example.com","password":"secret"}`, want: "Agree to the Terms of Service and acknowledge the Privacy Policy to register"},
+		{name: "unchecked agreement", body: `{"username":"builder","email":"builder@example.com","password":"secret","acceptedTerms":false}`, want: "Agree to the Terms of Service and acknowledge the Privacy Policy to register"},
+		{name: "null agreement", body: `{"username":"builder","email":"builder@example.com","password":"secret","acceptedTerms":null}`, want: "Agree to the Terms of Service and acknowledge the Privacy Policy to register"},
+		{name: "non-boolean agreement", body: `{"username":"builder","email":"builder@example.com","password":"secret","acceptedTerms":"true"}`, want: "invalid request"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			response := performControllerRequest(http.MethodPost, "/register", "/register", tc.body, HandleRegister)
@@ -133,13 +137,14 @@ func TestHandleRegisterPropagatesValidationErrors(t *testing.T) {
 func TestHandleRegisterPropagatesStorageFailure(t *testing.T) {
 	newControllerTestDB(t)
 	response := performControllerRequest(http.MethodPost, "/register", "/register",
-		`{"username":"builder","email":"builder@example.com","password":"secret"}`, HandleRegister)
+		`{"username":"builder","email":"builder@example.com","password":"secret","acceptedTerms":true}`, HandleRegister)
 	assertControllerError(t, response, http.StatusInternalServerError, "Failed to create player")
 }
 
 func TestHandleRegisterPropagatesPasswordHashFailure(t *testing.T) {
-	body, err := json.Marshal(map[string]string{
+	body, err := json.Marshal(map[string]any{
 		"username": "builder", "email": "builder@example.com", "password": strings.Repeat("p", 73),
+		"acceptedTerms": true,
 	})
 	if err != nil {
 		t.Fatal(err)

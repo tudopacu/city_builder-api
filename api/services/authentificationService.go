@@ -28,6 +28,10 @@ func Register(request requests.PlayerRegistrationRequest) (int, responses.Player
 		return http.StatusBadRequest, responses.PlayerRegistrationResponse{Error: "Invalid email format"}
 	}
 
+	if !request.AcceptedTerms {
+		return http.StatusBadRequest, responses.PlayerRegistrationResponse{Error: "Agree to the Terms of Service and acknowledge the Privacy Policy to register"}
+	}
+
 	pwHash, err := bcrypt.GenerateFromPassword([]byte(request.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return http.StatusInternalServerError, responses.PlayerRegistrationResponse{Error: "Internal error"}
@@ -72,7 +76,8 @@ func Login(request requests.PlayerLoginRequest) (int, responses.PlayerLoginRespo
 		return http.StatusInternalServerError, responses.PlayerLoginResponse{Error: "Failed to create token"}, nil
 	}
 
-	//todo this cookie needs to change on https and in production, set Secure to true and SAmeSite to proper value
+	// TODO: Enable HttpOnly and Secure for production session cookies, and review
+	// SameSite for the deployed frontend/API origins.
 	cookie := &http.Cookie{
 		Name:     "auth_token",
 		Value:    signed,

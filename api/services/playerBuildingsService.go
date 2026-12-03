@@ -172,6 +172,11 @@ func checkBuildingOverlap(tx *gorm.DB, mapID uint, x, y, width, length int) erro
 	return nil
 }
 
+func lockMapForPlacement(tx *gorm.DB, mapID uint) error {
+	var mapModel models.Map
+	return tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&mapModel, mapID).Error
+}
+
 func createPlayerBuilding(tx *gorm.DB, playerID uint, request requests.AddBuildingRequest, buildingLevelID uint) (*models.PlayerBuilding, error) {
 	playerBuilding := models.PlayerBuilding{
 		PlayerID:        playerID,
@@ -268,11 +273,19 @@ func AddPlayerBuilding(playerID uint, request requests.AddBuildingRequest) (int,
 	statusCode := http.StatusInternalServerError
 	var playerBuilding *models.PlayerBuilding
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		// Serialize building changes per player before reading anything. This keeps
-		// the overlap and population checks below from racing with another request,
-		// and keeps the lock order the same as in DeletePlayerBuilding.
+		// Serialize population changes for the player first, as removal does.
 		if err := lockPlayerForPopulation(tx, playerID); err != nil {
 			return err
+		}
+		// Overlap is map-wide, so placements by different players must share a lock.
+		// Acquire it before any non-locking reads establish a MySQL snapshot, so
+		// the overlap check sees placements that committed while this request waited.
+		if err := lockMapForPlacement(tx, request.MapID); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				statusCode = http.StatusNotFound
+				return fmt.Errorf("map not found")
+			}
+			return fmt.Errorf("failed to lock map for placement: %w", err)
 		}
 
 		building, buildingLevel, err := getBuildingWithLevel(tx, request.BuildingID)

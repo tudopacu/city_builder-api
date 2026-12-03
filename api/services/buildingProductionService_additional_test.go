@@ -2,6 +2,7 @@ package services
 
 import (
 	"API/models"
+	"errors"
 	"net/http"
 	"reflect"
 	"testing"
@@ -103,6 +104,61 @@ func TestStartProductionRejectsMissingMismatchedAndActiveProductions(t *testing.
 				t.Fatal("rejected start changed production or inventory")
 			}
 		})
+	}
+}
+
+func TestStartProductionRejectsAnotherRecipeUntilCollected(t *testing.T) {
+	for _, activeStatus := range []string{"PENDING", "DONE"} {
+		t.Run(activeStatus, func(t *testing.T) {
+			db := newStartProductionTestDB(t)
+			execBuildingTestSQL(t, db,
+				`INSERT INTO building_productions (id, building_id, item_id, production_time_seconds, quantity)
+					VALUES (31, 20, 7, 60, 5)`,
+			)
+			status, _, err := StartProduction(1, 10, 30)
+			if status != http.StatusCreated || err != nil {
+				t.Fatalf("first start: status=%d, err=%v", status, err)
+			}
+			if err := db.Model(&models.PlayerBuildingProduction{}).Where("player_building_id = ?", 10).
+				Update("status", activeStatus).Error; err != nil {
+				t.Fatal(err)
+			}
+			before := snapshotCollection(t, db)
+			status, response, err := StartProduction(1, 10, 31)
+			if status != http.StatusConflict || response != nil || err == nil || err.Error() != "production already in progress" {
+				t.Fatalf("second recipe: status=%d, response=%+v, err=%v", status, response, err)
+			}
+			if !reflect.DeepEqual(snapshotCollection(t, db), before) {
+				t.Fatal("conflicting recipe changed the database")
+			}
+			execBuildingTestSQL(t, db, `UPDATE player_building_productions SET status = 'COLLECTED'`)
+			status, _, err = StartProduction(1, 10, 31)
+			if status != http.StatusCreated || err != nil {
+				t.Fatalf("recipe after collection: status=%d, err=%v", status, err)
+			}
+		})
+	}
+}
+
+func TestStartProductionDoesNotInsertWhenActiveJobLookupFails(t *testing.T) {
+	db := newStartProductionTestDB(t)
+	if err := db.Callback().Query().Before("gorm:query").Register("test:active_job_failure", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.PlayerBuildingProduction); ok {
+			tx.AddError(errors.New("active job lookup failed"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, response, err := StartProduction(1, 10, 30)
+	if status != http.StatusInternalServerError || response != nil || err == nil || err.Error() != "failed to start production" {
+		t.Fatalf("start: status=%d, response=%+v, err=%v", status, response, err)
+	}
+	var count int64
+	if err := db.Model(&models.PlayerBuildingProduction{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("failed active-job check created %d productions", count)
 	}
 }
 

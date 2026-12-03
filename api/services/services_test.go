@@ -72,7 +72,8 @@ func newServiceTestCache(t *testing.T) *serviceTestCache {
 		values: make(map[string]string),
 		ttls:   make(map[string]time.Duration),
 	}
-	client := redis.NewClient(&redis.Options{Addr: "unused:6379"})
+	// An IP avoids DNS during the client's endpoint detection, before hooks run.
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:6379"})
 	client.AddHook(cache)
 	previousClient, previousStartWrite := redisClient.RDB, startCacheWrite
 	redisClient.RDB = client

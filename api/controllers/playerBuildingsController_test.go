@@ -19,6 +19,8 @@ func newBuildingControllersDB(t *testing.T) *gorm.DB {
 		`CREATE TABLE building_levels (id INTEGER PRIMARY KEY, building_id INTEGER, level INTEGER, capacity INTEGER DEFAULT 0,
 			population_capacity INTEGER DEFAULT 0, population_cost INTEGER DEFAULT 0)`,
 		`CREATE TABLE players (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE maps (id INTEGER PRIMARY KEY)`,
+		`INSERT INTO maps (id) VALUES (8), (9)`,
 		`CREATE TABLE building_construction_costs (id INTEGER PRIMARY KEY, building_id INTEGER, item_id INTEGER, quantity INTEGER)`,
 		`CREATE TABLE player_buildings (id INTEGER PRIMARY KEY, player_id INTEGER, building_id INTEGER, map_id INTEGER,
 			building_level_id INTEGER, x INTEGER, y INTEGER, created_at DATETIME, updated_at DATETIME)`,

@@ -24,7 +24,7 @@ func InitRedis() {
 			log.Fatalf("failed to get redis db: %v", err)
 		}
 
-		client := redis.NewClient(&redis.Options{
+		client := newClient(&redis.Options{
 			Addr:     os.Getenv("REDIS_HOST") + ":" + os.Getenv("REDIS_PORT"),
 			Password: os.Getenv("REDIS_PASSWORD"),
 			DB:       db,
@@ -40,4 +40,10 @@ func InitRedis() {
 	})
 
 	RDB = rdb
+}
+
+func newClient(options *redis.Options) *redis.Client {
+	// Cache operations use context deadlines to bound socket reads and writes.
+	options.ContextTimeoutEnabled = true
+	return redis.NewClient(options)
 }

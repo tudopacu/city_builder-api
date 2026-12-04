@@ -11,11 +11,37 @@ import (
 func newMapControllerTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	return newControllerTestDB(t,
-		`CREATE TABLE maps (id INTEGER PRIMARY KEY, name TEXT, image_url TEXT, width INTEGER, length INTEGER)`,
+		`CREATE TABLE maps (id INTEGER PRIMARY KEY, name TEXT, image_url TEXT, atlas_longitude REAL, atlas_latitude REAL, icon_url TEXT, width INTEGER, length INTEGER)`,
 		`CREATE TABLE tiles (id INTEGER PRIMARY KEY, type TEXT, image_url TEXT)`,
 		`CREATE TABLE terrains (id INTEGER PRIMARY KEY, map_id INTEGER, tile_id INTEGER,
 			x INTEGER, y INTEGER, walkable BOOLEAN, set_x INTEGER, set_y INTEGER)`,
 	)
+}
+
+func TestAtlasMarkersListOnlyPlacedMaps(t *testing.T) {
+	db := newMapControllerTestDB(t)
+	read := func(want string) {
+		t.Helper()
+		response := performControllerRequest(http.MethodGet, "/maps/atlas", "/maps/atlas", "", GetAtlasMarkers)
+		assertControllerJSON(t, response, http.StatusOK, want)
+	}
+	read(`{"maps":[]}`)
+	execControllerSQL(t, db, `INSERT INTO maps (id, name, atlas_longitude, atlas_latitude, icon_url)
+        VALUES (1,'Unplaced',NULL,NULL,NULL), (2,'Nile',33.72,16.93,'/nile.png'), (3,'Equator',0,0,NULL)`)
+	read(`{"maps":[{"id":2,"name":"Nile","atlas_longitude":33.72,"atlas_latitude":16.93,"icon_url":"/nile.png"},
+        {"id":3,"name":"Equator","atlas_longitude":0,"atlas_latitude":0}]}`)
+}
+
+func TestFirstMapReturnsNameAndLowestExistingID(t *testing.T) {
+	db := newMapControllerTestDB(t)
+	read := func(want string) {
+		t.Helper()
+		result := performControllerRequest(http.MethodGet, "/maps/first", "/maps/first", "", GetFirstMap)
+		assertControllerJSON(t, result, http.StatusOK, want)
+	}
+	read(`{"map":null}`)
+	execControllerSQL(t, db, `INSERT INTO maps (id, name) VALUES (19, 'Island'), (7, 'Nile village')`)
+	read(`{"map":{"id":7,"name":"Nile village"}}`)
 }
 
 func TestGetMapsReturnsMapsWithTerrain(t *testing.T) {

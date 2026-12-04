@@ -17,6 +17,26 @@ func GetMaps(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"maps": maps})
 }
 
+func GetAtlasMarkers(c *gin.Context) {
+	markers, err := services.GetAtlasMarkers(c.Request.Context())
+	if err != nil {
+		_ = c.Error(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load atlas markers"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"maps": markers})
+}
+
+func GetFirstMap(c *gin.Context) {
+	first, err := services.GetFirstMap(c.Request.Context())
+	if err != nil {
+		_ = c.Error(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load map"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"map": first})
+}
+
 func GetMap(c *gin.Context) {
 	mapId, err := strconv.ParseUint(c.Param("id"), 10, 32)
 	if err != nil {

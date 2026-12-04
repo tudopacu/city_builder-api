@@ -1,5 +1,18 @@
 package dto
 
+type MapSummary struct {
+	ID   uint   `json:"id"`
+	Name string `json:"name"`
+}
+
+type AtlasMarker struct {
+	ID             uint    `json:"id"`
+	Name           string  `json:"name"`
+	AtlasLongitude float64 `json:"atlas_longitude"`
+	AtlasLatitude  float64 `json:"atlas_latitude"`
+	IconURL        *string `json:"icon_url,omitempty"`
+}
+
 type Map struct {
 	ID       uint      `json:"id"`
 	Name     string    `json:"name"`

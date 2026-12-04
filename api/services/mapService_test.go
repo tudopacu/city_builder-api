@@ -15,7 +15,7 @@ import (
 func newMapServiceTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	return newServiceTestDB(t,
-		`CREATE TABLE maps (id INTEGER PRIMARY KEY, name TEXT, image_url TEXT, width INTEGER, length INTEGER)`,
+		`CREATE TABLE maps (id INTEGER PRIMARY KEY, name TEXT, image_url TEXT, atlas_longitude REAL, atlas_latitude REAL, icon_url TEXT, width INTEGER, length INTEGER)`,
 		`CREATE TABLE tiles (id INTEGER PRIMARY KEY, type TEXT, image_url TEXT)`,
 		`CREATE TABLE terrains (id INTEGER PRIMARY KEY, map_id INTEGER, tile_id INTEGER,
 			x INTEGER, y INTEGER, walkable BOOLEAN, set_x INTEGER, set_y INTEGER)`,

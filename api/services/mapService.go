@@ -21,6 +21,31 @@ const (
 
 var ErrMapNotFound = errors.New("map not found")
 
+func GetFirstMap(ctx context.Context) (*dto.MapSummary, error) {
+	var first dto.MapSummary
+	err := database.DB.WithContext(ctx).Model(&models.Map{}).
+		Select("id", "name").Order("id ASC").Take(&first).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load first map: %w", err)
+	}
+	return &first, nil
+}
+
+func GetAtlasMarkers(ctx context.Context) ([]dto.AtlasMarker, error) {
+	markers := make([]dto.AtlasMarker, 0)
+	err := database.DB.WithContext(ctx).Model(&models.Map{}).
+		Select("id", "name", "atlas_longitude", "atlas_latitude", "icon_url").
+		Where("atlas_longitude BETWEEN -180 AND 180 AND atlas_latitude BETWEEN -90 AND 90").
+		Order("id ASC").Find(&markers).Error
+	if err != nil {
+		return nil, fmt.Errorf("load atlas markers: %w", err)
+	}
+	return markers, nil
+}
+
 func GetAllMaps(ctx context.Context) ([]dto.Map, error) {
 	return cached(ctx, mapsAllCacheKey, mapCacheTTL, func(ctx context.Context) ([]dto.Map, error) {
 		var maps []models.Map

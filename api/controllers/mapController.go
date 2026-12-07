@@ -17,6 +17,21 @@ func GetMaps(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"maps": maps})
 }
 
+func GetContinentAccess(c *gin.Context) {
+	playerID, ok := requirePlayerID(c)
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	rules, err := services.GetContinentAccess(c.Request.Context(), playerID)
+	if err != nil {
+		_ = c.Error(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load continent unlocks"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"continents": rules})
+}
+
 func GetAtlasMarkers(c *gin.Context) {
 	markers, err := services.GetAtlasMarkers(c.Request.Context())
 	if err != nil {

@@ -21,3 +21,10 @@ type Map struct {
 	Length   int       `json:"length"`
 	Terrains []Terrain `json:"terrains"`
 }
+
+// ContinentAccess describes a gated continent on the World Map. Africa is always open.
+type ContinentAccess struct {
+	Continent   string `json:"continent"`
+	RequiredAge string `json:"required_age"`
+	Unlocked    bool   `json:"unlocked"`
+}

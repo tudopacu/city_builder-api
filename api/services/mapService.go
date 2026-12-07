@@ -34,6 +34,23 @@ func GetFirstMap(ctx context.Context) (*dto.MapSummary, error) {
 	return &first, nil
 }
 
+func GetContinentAccess(ctx context.Context, playerID uint) ([]dto.ContinentAccess, error) {
+	rules := make([]dto.ContinentAccess, 0)
+	// Match the CMS age ordering, including its ID tie-breaker.
+	err := database.DB.WithContext(ctx).Table("continent_unlocks AS rule").
+		Select(`rule.continent, required.name AS required_age,
+            (reached.sort_order > required.sort_order OR
+            (reached.sort_order = required.sort_order AND reached.id >= required.id)) AS unlocked`).
+		Joins("JOIN ages AS required ON required.id = rule.required_age_id").
+		Joins("JOIN players AS player ON player.id = ?", playerID).
+		Joins("JOIN ages AS reached ON reached.id = player.age_id").
+		Order("rule.continent").Scan(&rules).Error
+	if err != nil {
+		return nil, fmt.Errorf("load continent unlocks for player %d: %w", playerID, err)
+	}
+	return rules, nil
+}
+
 func GetAtlasMarkers(ctx context.Context) ([]dto.AtlasMarker, error) {
 	markers := make([]dto.AtlasMarker, 0)
 	err := database.DB.WithContext(ctx).Model(&models.Map{}).

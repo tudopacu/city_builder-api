@@ -35,6 +35,7 @@ func newRouter() *gin.Engine {
 
 	auth := r.Group("/").Use(s.AuthMiddleware())
 	auth.GET("/maps", controllers.GetMaps)
+	auth.GET("/maps/continents", controllers.GetContinentAccess)
 	auth.GET("/maps/atlas", controllers.GetAtlasMarkers)
 	auth.GET("/maps/first", controllers.GetFirstMap)
 

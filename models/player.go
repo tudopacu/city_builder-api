@@ -13,6 +13,7 @@ const (
 )
 
 type Player struct {
+	AgeID       uint      `gorm:"->" json:"-"` // The database assigns the starting age on registration.
 	ID          uint      `gorm:"primaryKey" json:"id"`
 	Username    string    `gorm:"size:255;not null;unique" json:"username"`
 	Email       string    `gorm:"size:255;not null;unique" json:"email"`

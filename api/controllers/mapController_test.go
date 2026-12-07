@@ -32,6 +32,28 @@ func TestAtlasMarkersListOnlyPlacedMaps(t *testing.T) {
         {"id":3,"name":"Equator","atlas_longitude":0,"atlas_latitude":0}]}`)
 }
 
+func TestContinentAccessUsesPlayerAndAgeOrder(t *testing.T) {
+	db := newControllerTestDB(t,
+		"CREATE TABLE players (id INTEGER PRIMARY KEY, age_id INTEGER)",
+		"CREATE TABLE ages (id INTEGER PRIMARY KEY, sort_order INTEGER, name TEXT)",
+		"CREATE TABLE continent_unlocks (continent TEXT PRIMARY KEY, required_age_id INTEGER)",
+		"INSERT INTO ages VALUES (9,10,'First'),(4,20,'Second'),(3,30,'Third')",
+		"INSERT INTO players VALUES (1,9),(2,4)",
+		"INSERT INTO continent_unlocks VALUES ('asia',4)")
+	const route = "/maps/continents"
+	check := func(id uint, want string) {
+		t.Helper()
+		response := performPlayerRequest(t, id, http.MethodGet, route, route, "", GetContinentAccess)
+		assertControllerJSON(t, response, http.StatusOK, want)
+	}
+	check(1, `{"continents":[{"continent":"asia","required_age":"Second","unlocked":false}]}`)
+	check(2, `{"continents":[{"continent":"asia","required_age":"Second","unlocked":true}]}`)
+	execControllerSQL(t, db, "UPDATE players SET age_id=3 WHERE id=1")
+	check(1, `{"continents":[{"continent":"asia","required_age":"Second","unlocked":true}]}`)
+	execControllerSQL(t, db, "UPDATE continent_unlocks SET required_age_id=3")
+	check(2, `{"continents":[{"continent":"asia","required_age":"Third","unlocked":false}]}`)
+}
+
 func TestFirstMapReturnsNameAndLowestExistingID(t *testing.T) {
 	db := newMapControllerTestDB(t)
 	read := func(want string) {

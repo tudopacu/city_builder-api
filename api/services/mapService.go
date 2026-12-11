@@ -15,7 +15,7 @@ import (
 
 const (
 	tilesCacheKey   = "tiles:all"
-	mapsAllCacheKey = "maps:all"
+	mapsAllCacheKey = "maps:all:ordered"
 	mapCacheTTL     = 10 * time.Minute
 )
 
@@ -63,10 +63,16 @@ func GetAtlasMarkers(ctx context.Context) ([]dto.AtlasMarker, error) {
 	return markers, nil
 }
 
+func mapsWithTerrain(ctx context.Context) *gorm.DB {
+	return database.DB.WithContext(ctx).
+		Preload("Terrains", func(query *gorm.DB) *gorm.DB { return query.Order("terrains.id ASC") }).
+		Preload("Terrains.Tile")
+}
+
 func GetAllMaps(ctx context.Context) ([]dto.Map, error) {
 	return cached(ctx, mapsAllCacheKey, mapCacheTTL, func(ctx context.Context) ([]dto.Map, error) {
 		var maps []models.Map
-		if err := database.DB.WithContext(ctx).Preload("Terrains.Tile").Order("id ASC").Find(&maps).Error; err != nil {
+		if err := mapsWithTerrain(ctx).Order("id ASC").Find(&maps).Error; err != nil {
 			log.Default().Println("failed to fetch maps", err)
 			return nil, fmt.Errorf("failed to fetch maps")
 		}
@@ -96,13 +102,13 @@ func GetTiles(ctx context.Context) ([]dto.Tile, error) {
 }
 
 func GetMapByID(ctx context.Context, mapId uint) (*dto.Map, error) {
-	cacheKey := fmt.Sprintf("map:%d", mapId)
+	cacheKey := fmt.Sprintf("map:%d:ordered", mapId)
 
 	// A missing map is cached as nil, so repeated lookups of unknown IDs are
 	// answered from the cache instead of reaching the database every time.
 	mapDto, err := cached(ctx, cacheKey, mapCacheTTL, func(ctx context.Context) (*dto.Map, error) {
 		var mapModel models.Map
-		if err := database.DB.WithContext(ctx).Preload("Terrains.Tile").First(&mapModel, mapId).Error; err != nil {
+		if err := mapsWithTerrain(ctx).First(&mapModel, mapId).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, nil
 			}

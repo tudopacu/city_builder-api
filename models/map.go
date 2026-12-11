@@ -23,7 +23,7 @@ type Map struct {
 func (m *Map) ToDTO() dto.Map {
 	terrainsDTO := make([]dto.Terrain, len(m.Terrains))
 	for i, terrain := range m.Terrains {
-		terrainsDTO[i] = terrain.ToDTO()
+		terrainsDTO[i] = terrain.ToDTO(m.ImageURL)
 	}
 
 	return dto.Map{

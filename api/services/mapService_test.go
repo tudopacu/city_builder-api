@@ -42,8 +42,8 @@ func mapServiceTestCases() []mapServiceTestCase {
 			Terrains: []dto.Terrain{{TileId: 8, X: 0, Y: 1, Type: "water", Walkable: false, SetX: 2, SetY: 3}}},
 	}
 	return []mapServiceTestCase{
-		{"all maps", "v2:maps:all", "failed to fetch maps", func() (any, error) { return GetAllMaps(context.Background()) }, maps},
-		{"one map", "v2:map:9", "failed to fetch map, map_id 9", func() (any, error) { return GetMapByID(context.Background(), 9) }, &maps[1]},
+		{"all maps", "v2:maps:all:ordered", "failed to fetch maps", func() (any, error) { return GetAllMaps(context.Background()) }, maps},
+		{"one map", "v2:map:9:ordered", "failed to fetch map, map_id 9", func() (any, error) { return GetMapByID(context.Background(), 9) }, &maps[1]},
 		{"tiles", "v2:tiles:all", "failed to fetch tiles", func() (any, error) { return GetTiles(context.Background()) },
 			[]dto.Tile{{ID: 7, Type: "grass", ImageURL: &tileImage}, {ID: 8, Type: "water"}}},
 	}
@@ -139,7 +139,7 @@ func TestMapServicesHandleEmptyResults(t *testing.T) {
 	if m != nil || !errors.Is(err, ErrMapNotFound) {
 		t.Fatalf("map = %+v, error = %v; want ErrMapNotFound", m, err)
 	}
-	if got := cache.values["v2:map:9"]; got != "null" {
+	if got := cache.values["v2:map:9:ordered"]; got != "null" {
 		t.Fatalf("missing map cache entry = %q, want null", got)
 	}
 	// The cached miss answers repeat lookups without the database.
@@ -164,7 +164,7 @@ func TestGetMapByIDKeepsCachedMapsSeparate(t *testing.T) {
 	if first.ID != 3 || second.ID != 9 || first.Name == second.Name {
 		t.Fatalf("maps were mixed: first = %+v, second = %+v", first, second)
 	}
-	if !reflect.DeepEqual(cache.sets, []string{"v2:map:3", "v2:map:9"}) {
+	if !reflect.DeepEqual(cache.sets, []string{"v2:map:3:ordered", "v2:map:9:ordered"}) {
 		t.Fatalf("cache writes = %v", cache.sets)
 	}
 	execServiceTestSQL(t, db, `DROP TABLE maps`)
@@ -173,5 +173,35 @@ func TestGetMapByIDKeepsCachedMapsSeparate(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("cached map = %+v, error = %v; want %+v", got, err, want)
 		}
+	}
+}
+
+func TestMapsReturnOrderedTerrainWithCatalogFrames(t *testing.T) {
+	newServiceTestCache(t)
+	db := newMapServiceTestDB(t)
+	execServiceTestSQL(t, db,
+		"ALTER TABLE tiles ADD COLUMN sheet_url TEXT",
+		"ALTER TABLE tiles ADD COLUMN set_x INTEGER",
+		"ALTER TABLE tiles ADD COLUMN set_y INTEGER",
+		"UPDATE tiles SET sheet_url = '/valley.png', set_x = 0, set_y = 17 WHERE id = 7",
+		"INSERT INTO terrains (id,map_id,tile_id,x,y,set_x,set_y) VALUES (10,3,7,0,0,1,1),(4,3,8,1,0,2,3)",
+		"PRAGMA reverse_unordered_selects = ON",
+	)
+	one, err := GetMapByID(context.Background(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := GetAllMaps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// IDs 1, 4, 10: neither tile ID nor grid coordinates determine draw order.
+	want := []dto.Terrain{
+		{TileId: 7, X: 2, Y: 4, Type: "grass", Walkable: true, SetX: 0, SetY: 17},
+		{TileId: 8, X: 1, Y: 0, Type: "water", SetX: 2, SetY: 3},
+		{TileId: 7, X: 0, Y: 0, Type: "grass", SetX: 0, SetY: 17},
+	}
+	if !reflect.DeepEqual(one.Terrains, want) || !reflect.DeepEqual(all[0].Terrains, want) {
+		t.Fatalf("single map terrains: %+v; all maps terrains: %+v; want %+v", one.Terrains, all[0].Terrains, want)
 	}
 }

@@ -6,6 +6,9 @@ import (
 )
 
 type Tile struct {
+	SheetURL  *string   `gorm:"column:sheet_url"`
+	SetX      *int      `gorm:"column:set_x"`
+	SetY      *int      `gorm:"column:set_y"`
 	ID        uint      `gorm:"primaryKey;autoIncrement" json:"id"`
 	Type      string    `gorm:"type:varchar(255);not null;index:idx_tiles_type" json:"type"`
 	ImageURL  *string   `gorm:"type:varchar(255)" json:"image_url,omitempty"`

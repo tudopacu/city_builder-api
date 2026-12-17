@@ -17,7 +17,7 @@ const (
 	// changes shape, so entries written by the previous release are ignored
 	// instead of being decoded with missing fields left at their zero values.
 	// TestCachedDTOShapesMatchKeyVersion fails until it is bumped.
-	cacheKeyVersion = "v2"
+	cacheKeyVersion = "v4"
 
 	// cacheOpTimeout bounds each Redis call so a slow or unreachable cache
 	// degrades to a database read instead of stalling the request.

@@ -42,9 +42,9 @@ func mapServiceTestCases() []mapServiceTestCase {
 			Terrains: []dto.Terrain{{TileId: 8, X: 0, Y: 1, Type: "water", Walkable: false, SetX: 2, SetY: 3}}},
 	}
 	return []mapServiceTestCase{
-		{"all maps", "v2:maps:all:ordered", "failed to fetch maps", func() (any, error) { return GetAllMaps(context.Background()) }, maps},
-		{"one map", "v2:map:9:ordered", "failed to fetch map, map_id 9", func() (any, error) { return GetMapByID(context.Background(), 9) }, &maps[1]},
-		{"tiles", "v2:tiles:all", "failed to fetch tiles", func() (any, error) { return GetTiles(context.Background()) },
+		{"all maps", "v4:maps:all:ordered", "failed to fetch maps", func() (any, error) { return GetAllMaps(context.Background()) }, maps},
+		{"one map", "v4:map:9:ordered", "failed to fetch map, map_id 9", func() (any, error) { return GetMapByID(context.Background(), 9) }, &maps[1]},
+		{"tiles", "v4:tiles:all", "failed to fetch tiles", func() (any, error) { return GetTiles(context.Background()) },
 			[]dto.Tile{{ID: 7, Type: "grass", ImageURL: &tileImage}, {ID: 8, Type: "water"}}},
 	}
 }
@@ -139,7 +139,7 @@ func TestMapServicesHandleEmptyResults(t *testing.T) {
 	if m != nil || !errors.Is(err, ErrMapNotFound) {
 		t.Fatalf("map = %+v, error = %v; want ErrMapNotFound", m, err)
 	}
-	if got := cache.values["v2:map:9:ordered"]; got != "null" {
+	if got := cache.values["v4:map:9:ordered"]; got != "null" {
 		t.Fatalf("missing map cache entry = %q, want null", got)
 	}
 	// The cached miss answers repeat lookups without the database.
@@ -164,7 +164,7 @@ func TestGetMapByIDKeepsCachedMapsSeparate(t *testing.T) {
 	if first.ID != 3 || second.ID != 9 || first.Name == second.Name {
 		t.Fatalf("maps were mixed: first = %+v, second = %+v", first, second)
 	}
-	if !reflect.DeepEqual(cache.sets, []string{"v2:map:3:ordered", "v2:map:9:ordered"}) {
+	if !reflect.DeepEqual(cache.sets, []string{"v4:map:3:ordered", "v4:map:9:ordered"}) {
 		t.Fatalf("cache writes = %v", cache.sets)
 	}
 	execServiceTestSQL(t, db, `DROP TABLE maps`)

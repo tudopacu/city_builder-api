@@ -205,17 +205,17 @@ func loadPlayerBuildingWithAssociations(tx *gorm.DB, playerBuilding *models.Play
 
 func DeletePlayerBuilding(playerID, playerBuildingID uint) (int, error) {
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		// Take the player lock before any population read, like AddPlayerBuilding does,
+		// so changes to one player's buildings never run at the same time.
+		if err := lockPlayerForPopulation(tx, playerID); err != nil {
+			return err
+		}
+
 		// Another player's building is reported as not found, the same as a missing one.
 		var playerBuilding models.PlayerBuilding
 		if err := tx.Preload("Building.Category").Preload("BuildingLevel").
 			Where("player_id = ?", playerID).
 			First(&playerBuilding, playerBuildingID).Error; err != nil {
-			return err
-		}
-
-		// Take the player lock before any population read, like AddPlayerBuilding does,
-		// so changes to one player's buildings never run at the same time.
-		if err := lockPlayerForPopulation(tx, playerBuilding.PlayerID); err != nil {
 			return err
 		}
 
@@ -228,6 +228,7 @@ func DeletePlayerBuilding(playerID, playerBuildingID uint) (int, error) {
 			playerBuilding.MapID,
 			playerBuilding.BuildingLevel.PopulationCapacity,
 			playerBuilding.BuildingLevel.PopulationCost,
+			playerBuilding.UpgradePopulationReserved,
 		); err != nil {
 			return err
 		}
@@ -293,6 +294,11 @@ func AddPlayerBuilding(playerID uint, request requests.AddBuildingRequest) (int,
 			if err.Error() == "building not found" || err.Error() == "building level not found" {
 				statusCode = http.StatusNotFound
 			}
+			return err
+		}
+
+		if unlockStatus, err := requireUnlock(unlockedLevels(tx, playerID, time.Now().Unix()).Where("l.id = ?", buildingLevel.ID), "Research this building before placing it."); err != nil {
+			statusCode = unlockStatus
 			return err
 		}
 
@@ -374,6 +380,10 @@ func consumeBuildingConstructionCosts(tx *gorm.DB, playerID, buildingID uint) (i
 		return http.StatusOK, nil
 	}
 
+	return consumeInventoryCosts(tx, playerID, itemIDs, required, "construction")
+}
+
+func consumeInventoryCosts(tx *gorm.DB, playerID uint, itemIDs []uint, required map[uint]int, purpose string) (int, error) {
 	// Use the same lock order as production collection, including locking reads
 	// of item quantities so concurrent construction cannot spend the same stock.
 	var inventories []models.PlayerInventory
@@ -395,8 +405,8 @@ func consumeBuildingConstructionCosts(tx *gorm.DB, playerID, buildingID uint) (i
 	// Check every cost before modifying any inventory.
 	for _, itemID := range itemIDs {
 		if available[itemID] < required[itemID] {
-			return http.StatusBadRequest, fmt.Errorf("not enough items for construction: item %d, required %d, available %d",
-				itemID, required[itemID], available[itemID])
+			return http.StatusBadRequest, fmt.Errorf("not enough items for %s: item %d, required %d, available %d",
+				purpose, itemID, required[itemID], available[itemID])
 		}
 	}
 
@@ -409,10 +419,10 @@ func consumeBuildingConstructionCosts(tx *gorm.DB, playerID, buildingID uint) (i
 			result := tx.Model(&item).Where("quantity >= ?", quantity).
 				Update("quantity", gorm.Expr("quantity - ?", quantity))
 			if result.Error != nil {
-				return http.StatusInternalServerError, fmt.Errorf("failed to consume construction item: %w", result.Error)
+				return http.StatusInternalServerError, fmt.Errorf("failed to consume %s item: %w", purpose, result.Error)
 			}
 			if result.RowsAffected != 1 {
-				return http.StatusInternalServerError, fmt.Errorf("construction item %d changed during placement", item.ID)
+				return http.StatusInternalServerError, fmt.Errorf("inventory item %d changed during %s", item.ID, purpose)
 			}
 			required[item.ItemID] -= quantity
 		}

@@ -49,10 +49,10 @@ func TestGetNewsPaginatesNewestFirstAndCachesEachPageAndSize(t *testing.T) {
 		key        string
 		want       []dto.News
 	}{
-		{1, 2, "v2:news:page:1:size:2", wantServiceNews(5, 4)},
-		{2, 2, "v2:news:page:2:size:2", wantServiceNews(3, 2)},
-		{1, 3, "v2:news:page:1:size:3", wantServiceNews(5, 4, 3)},
-		{3, 2, "v2:news:page:3:size:2", wantServiceNews(1)},
+		{1, 2, "v4:news:page:1:size:2", wantServiceNews(5, 4)},
+		{2, 2, "v4:news:page:2:size:2", wantServiceNews(3, 2)},
+		{1, 3, "v4:news:page:1:size:3", wantServiceNews(5, 4, 3)},
+		{3, 2, "v4:news:page:3:size:2", wantServiceNews(1)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.key, func(t *testing.T) {
@@ -131,7 +131,7 @@ func TestGetNewsFallsBackOnCacheProblems(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			cache := newServiceTestCache(t)
 			newNewsServiceTestDB(t, 3)
-			const key = "v2:news:page:1:size:2"
+			const key = "v4:news:page:1:size:2"
 			switch failure {
 			case "corrupt entry":
 				cache.Set(key, `{invalid`)

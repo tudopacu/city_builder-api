@@ -43,6 +43,9 @@ func newRouter() *gin.Engine {
 
 	// Player-scoped routes act on the player in the auth token, never on an ID
 	// from the URL or body.
+	game.GET("/research", controllers.GetResearch)
+	game.POST("/research/:research_id", controllers.StartResearch)
+	game.POST("/upgrade_building/:player_building_id/:level_id", controllers.UpgradeBuilding)
 	game.GET("/get_player", controllers.GetPlayer)
 	game.GET("/get_player_buildings/:map_id", controllers.GetPlayerBuildings)
 	game.GET("/get_player_inventories/:map_id", controllers.GetPlayerInventories)

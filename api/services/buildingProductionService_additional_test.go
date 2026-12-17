@@ -14,8 +14,9 @@ import (
 func newStartProductionTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := newCollectionTestDB(t) // includes building 10 of player 1
+	createResearchTestSchema(t, db)
 	execBuildingTestSQL(t, db,
-		`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, type TEXT)`,
+		`CREATE TABLE items (id INTEGER PRIMARY KEY, age_id INTEGER DEFAULT 1, name TEXT, type TEXT)`,
 		`INSERT INTO items (id, name, type) VALUES (7, 'Wood', 'resource')`,
 		`INSERT INTO building_productions (id, building_id, item_id, production_time_seconds, quantity) VALUES (30, 20, 7, 60, 5)`,
 	)

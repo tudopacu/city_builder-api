@@ -36,6 +36,7 @@ func TestContinentAccessUsesPlayerAndAgeOrder(t *testing.T) {
 	db := newControllerTestDB(t,
 		"CREATE TABLE players (id INTEGER PRIMARY KEY, age_id INTEGER)",
 		"CREATE TABLE ages (id INTEGER PRIMARY KEY, sort_order INTEGER, name TEXT)",
+		`CREATE TABLE player_researches (player_id INTEGER, research_id INTEGER, started_at BIGINT, finishes_at BIGINT, next_age_id INTEGER, completed_at BIGINT, PRIMARY KEY(player_id,research_id))`,
 		"CREATE TABLE continent_unlocks (continent TEXT PRIMARY KEY, required_age_id INTEGER)",
 		"INSERT INTO ages VALUES (9,10,'First'),(4,20,'Second'),(3,30,'Third')",
 		"INSERT INTO players VALUES (1,9),(2,4)",
@@ -162,11 +163,11 @@ func TestMapControllersReturnCachedResponses(t *testing.T) {
 		name, key, value, route, target, want string
 		handler                               gin.HandlerFunc
 	}{
-		{"maps", "v2:maps:all:ordered", `[{"id":9,"name":"Island","width":20,"length":30,"terrains":[]}]`,
+		{"maps", "v4:maps:all:ordered", `[{"id":9,"name":"Island","width":20,"length":30,"terrains":[]}]`,
 			"/maps", "/maps", `{"maps":[{"id":9,"name":"Island","width":20,"length":30,"terrains":[]}]}`, GetMaps},
-		{"map", "v2:map:9:ordered", `{"id":9,"name":"Island","width":20,"length":30,"terrains":[]}`,
+		{"map", "v4:map:9:ordered", `{"id":9,"name":"Island","width":20,"length":30,"terrains":[]}`,
 			"/game/map/:id", "/game/map/9", `{"map":{"id":9,"name":"Island","width":20,"length":30,"terrains":[]}}`, GetMap},
-		{"tiles", "v2:tiles:all", `[{"id":7,"type":"grass","walkable":true}]`,
+		{"tiles", "v4:tiles:all", `[{"id":7,"type":"grass","walkable":true}]`,
 			"/game/tiles", "/game/tiles", `[{"id":7,"type":"grass","walkable":true}]`, GetTiles},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

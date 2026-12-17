@@ -17,14 +17,14 @@ func seedItemsServiceCatalog(t *testing.T) []dto.Item {
 	newServiceTestDB(t,
 		`CREATE TABLE items (
 			id INTEGER UNIQUE, name TEXT, description TEXT, type TEXT,
-			icon_url TEXT, is_tradeable BOOLEAN)`,
-		`INSERT INTO items (id, name, description, type, icon_url, is_tradeable) VALUES
+			image_url TEXT, is_tradeable BOOLEAN)`,
+		`INSERT INTO items (id, name, description, type, image_url, is_tradeable) VALUES
 			(8, 'Stone', NULL, 'resource', NULL, 0),
 			(3, 'Wood', 'Building material', 'resource', '/images/wood.png', 1)`,
 	)
-	description, iconURL := "Building material", "/images/wood.png"
+	description, imageURL := "Building material", "/images/wood.png"
 	return []dto.Item{
-		{ID: 3, Name: "Wood", Description: &description, Type: "resource", IconURL: &iconURL, IsTradeable: true},
+		{ID: 3, Name: "Wood", Description: &description, Type: "resource", ImageURL: &imageURL, IsTradeable: true},
 		{ID: 8, Name: "Stone", Type: "resource", IsTradeable: false},
 	}
 }
@@ -36,9 +36,9 @@ func TestGetAllItemsLoadsOrderedCatalogAndCachesResult(t *testing.T) {
 			want := seedItemsServiceCatalog(t)
 			switch mode {
 			case "corrupt cache":
-				cache.Set("v2:items:all", `{"invalid":`)
+				cache.Set("v4:items:all", `{"invalid":`)
 			case "cache read error":
-				cache.Set("v2:items:all", `[]`)
+				cache.Set("v4:items:all", `[]`)
 				cache.getErr = errors.New("cache unavailable")
 			}
 
@@ -49,14 +49,14 @@ func TestGetAllItemsLoadsOrderedCatalogAndCachesResult(t *testing.T) {
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("items = %#v, want %#v", got, want)
 			}
-			if !reflect.DeepEqual(cache.gets, []string{"v2:items:all"}) || !reflect.DeepEqual(cache.sets, []string{"v2:items:all"}) {
+			if !reflect.DeepEqual(cache.gets, []string{"v4:items:all"}) || !reflect.DeepEqual(cache.sets, []string{"v4:items:all"}) {
 				t.Fatalf("cache calls: GET %v, SET %v", cache.gets, cache.sets)
 			}
-			if ttl := cache.ttls["v2:items:all"]; ttl != 10*time.Minute {
+			if ttl := cache.ttls["v4:items:all"]; ttl != 10*time.Minute {
 				t.Fatalf("cache TTL = %s, want 10m", ttl)
 			}
 			var cached []dto.Item
-			if err := json.Unmarshal([]byte(cache.values["v2:items:all"]), &cached); err != nil {
+			if err := json.Unmarshal([]byte(cache.values["v4:items:all"]), &cached); err != nil {
 				t.Fatalf("invalid cached JSON: %v", err)
 			}
 			if !reflect.DeepEqual(cached, want) {
@@ -68,19 +68,19 @@ func TestGetAllItemsLoadsOrderedCatalogAndCachesResult(t *testing.T) {
 
 func TestGetAllItemsReturnsCachedCatalogWithoutDatabase(t *testing.T) {
 	cache := newServiceTestCache(t)
-	cache.Set("v2:items:all", `[{
+	cache.Set("v4:items:all", `[{
 		"id":7,"name":"Iron","description":"For tools","type":"resource",
-		"icon_url":"/images/iron.png","is_tradeable":true
+		"image_url":"/images/iron.png","is_tradeable":true
 	}]`)
 	newServiceTestDB(t)
-	description, iconURL := "For tools", "/images/iron.png"
-	want := []dto.Item{{ID: 7, Name: "Iron", Description: &description, Type: "resource", IconURL: &iconURL, IsTradeable: true}}
+	description, imageURL := "For tools", "/images/iron.png"
+	want := []dto.Item{{ID: 7, Name: "Iron", Description: &description, Type: "resource", ImageURL: &imageURL, IsTradeable: true}}
 
 	got, err := GetAllItems(context.Background())
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("items = %#v, error = %v, want %#v", got, err, want)
 	}
-	if !reflect.DeepEqual(cache.gets, []string{"v2:items:all"}) || len(cache.sets) != 0 {
+	if !reflect.DeepEqual(cache.gets, []string{"v4:items:all"}) || len(cache.sets) != 0 {
 		t.Fatalf("cache hit should only read: GET %v, SET %v", cache.gets, cache.sets)
 	}
 }
@@ -93,8 +93,8 @@ func TestGetAllItemsReturnsEmptyNonNilCatalog(t *testing.T) {
 	if err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("items = %#v, error = %v, want a non-nil empty catalog", got, err)
 	}
-	if cache.values["v2:items:all"] != `[]` {
-		t.Fatalf("cached empty catalog = %q, want []", cache.values["v2:items:all"])
+	if cache.values["v4:items:all"] != `[]` {
+		t.Fatalf("cached empty catalog = %q, want []", cache.values["v4:items:all"])
 	}
 }
 
@@ -107,7 +107,7 @@ func TestGetAllItemsIgnoresCacheWriteFailure(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("items = %#v, error = %v, want %#v despite cache error", got, err, want)
 	}
-	if !reflect.DeepEqual(cache.sets, []string{"v2:items:all"}) {
+	if !reflect.DeepEqual(cache.sets, []string{"v4:items:all"}) {
 		t.Fatalf("cache writes = %v, want one attempted catalog write", cache.sets)
 	}
 }

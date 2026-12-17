@@ -33,6 +33,15 @@ func StartProduction(playerID, playerBuildingID, buildingProductionID uint) (int
 			return fmt.Errorf("failed to load player building: %w", err)
 		}
 
+		if playerBuilding.UpgradeLevelID != nil {
+			if *playerBuilding.UpgradeFinishesAt > time.Now().UnixMilli() {
+				statusCode = http.StatusConflict
+				return fmt.Errorf("building upgrade in progress")
+			}
+			if err := finishBuildingUpgrade(tx, &playerBuilding); err != nil {
+				return err
+			}
+		}
 		if err := tx.Preload("Item").First(&buildingProduction, buildingProductionID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				statusCode = http.StatusNotFound
@@ -61,11 +70,34 @@ func StartProduction(playerID, playerBuildingID, buildingProductionID uint) (int
 			return fmt.Errorf("failed to check active production: %w", err)
 		}
 
+		if unlockStatus, err := requireUnlock(unlockedItems(tx, playerID, time.Now().Unix()).Where("i.id = ?", buildingProduction.ItemID), "Research this resource before producing it."); err != nil {
+			statusCode = unlockStatus
+			return err
+		}
+		outputs, err := loadLevelOutputs(tx, []uint{playerBuilding.BuildingID})
+		if err != nil {
+			return err
+		}
+		if len(outputs) > 0 {
+			quantity := 0
+			for _, output := range outputs {
+				if output.BuildingLevelID == playerBuilding.BuildingLevelID && output.BuildingProductionID == buildingProductionID {
+					quantity = output.Quantity
+					break
+				}
+			}
+			if quantity < 1 {
+				statusCode = http.StatusConflict
+				return fmt.Errorf("this building level cannot produce this item")
+			}
+			buildingProduction.Quantity = quantity
+		}
 		currentTimestamp = time.Now()
 		entry = models.PlayerBuildingProduction{
 			PlayerID:             playerID,
 			PlayerBuildingID:     playerBuildingID,
 			BuildingProductionID: buildingProductionID,
+			OutputQuantity:       &buildingProduction.Quantity,
 			EndTime:              currentTimestamp.Add(time.Duration(buildingProduction.ProductionTimeSeconds) * time.Second),
 			Status:               "PENDING",
 		}
@@ -127,6 +159,7 @@ func CollectProduction(playerID, playerBuildingID, buildingProductionID uint) (i
 		}
 
 		production := entry.BuildingProduction
+		production.Quantity = entry.Quantity()
 		if production.Quantity <= 0 {
 			return fmt.Errorf("invalid production quantity: %d", production.Quantity)
 		}
@@ -147,7 +180,11 @@ func CollectProduction(playerID, playerBuildingID, buildingProductionID uint) (i
 		availableCapacity := make([]int, len(inventories))
 		totalAvailable := 0
 		for i, inventory := range inventories {
-			availableCapacity[i] = max(0, inventory.Capacity-totalInventoryQuantity(inventory.InventoryItems))
+			capacity := inventory.Capacity
+			if limit := inventory.UpgradeCapacityLimit; limit != nil {
+				capacity = min(capacity, *limit)
+			}
+			availableCapacity[i] = max(0, capacity-totalInventoryQuantity(inventory.InventoryItems))
 			totalAvailable += availableCapacity[i]
 		}
 

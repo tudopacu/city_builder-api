@@ -44,19 +44,20 @@ func newBuildingTestDB(t *testing.T) *gorm.DB {
 			t.Error(err)
 		}
 	})
+	createResearchTestSchema(t, db)
 	// Minimal tables avoid unrelated MySQL-specific models and associations.
 	execBuildingTestSQL(t, db,
-		`CREATE TABLE buildings (id INTEGER PRIMARY KEY, name TEXT, width INTEGER, length INTEGER, building_category_id INTEGER)`,
+		`CREATE TABLE buildings (id INTEGER PRIMARY KEY, age_id INTEGER DEFAULT 1, name TEXT, width INTEGER, length INTEGER, building_category_id INTEGER)`,
 		`CREATE TABLE building_categories (id INTEGER PRIMARY KEY, name TEXT)`,
-		`CREATE TABLE building_levels (id INTEGER PRIMARY KEY, building_id INTEGER, level INTEGER, capacity INTEGER DEFAULT 0,
+		`CREATE TABLE building_levels (build_time_seconds INTEGER DEFAULT 60, id INTEGER PRIMARY KEY, building_id INTEGER, level INTEGER, capacity INTEGER DEFAULT 0,
 			population_capacity INTEGER DEFAULT 0, population_cost INTEGER DEFAULT 0)`,
-		`CREATE TABLE players (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE players (id INTEGER PRIMARY KEY, age_id INTEGER DEFAULT 1)`,
 		`CREATE TABLE maps (id INTEGER PRIMARY KEY)`,
 		`INSERT INTO maps (id) VALUES (1), (2)`,
 		`CREATE TABLE building_construction_costs (id INTEGER PRIMARY KEY, building_id INTEGER, item_id INTEGER, quantity INTEGER)`,
-		`CREATE TABLE player_buildings (id INTEGER PRIMARY KEY, player_id INTEGER, building_id INTEGER, map_id INTEGER,
+		`CREATE TABLE player_buildings (upgrade_level_id INTEGER, upgrade_finishes_at BIGINT, upgrade_population_reserved INTEGER DEFAULT 0, id INTEGER PRIMARY KEY, player_id INTEGER, building_id INTEGER, map_id INTEGER,
 			building_level_id INTEGER, x INTEGER, y INTEGER, created_at DATETIME, updated_at DATETIME)`,
-		`CREATE TABLE player_inventories (id INTEGER PRIMARY KEY, player_id INTEGER, map_id INTEGER, player_building_id INTEGER,
+		`CREATE TABLE player_inventories (upgrade_capacity_limit INTEGER, id INTEGER PRIMARY KEY, player_id INTEGER, map_id INTEGER, player_building_id INTEGER,
 			capacity INTEGER, created_at DATETIME, updated_at DATETIME)`,
 		`CREATE TABLE player_inventory_items (id INTEGER PRIMARY KEY, player_inventory_id INTEGER, item_id INTEGER,
 			quantity INTEGER, created_at DATETIME, updated_at DATETIME, UNIQUE (player_inventory_id, item_id))`,

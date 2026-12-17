@@ -1,0 +1,192 @@
+// =============================================================================
+// architecture.adl  -  city_builder-api (GameAPI)
+// =============================================================================
+// System view : /Users/tpascu/Personal/architecture.adl  (component GameAPI)
+// Evidence    : this repo's working tree as of 2026-12-17 (has uncommitted changes).
+// Notation    : Acme-style ADL, see the system file for keywords.
+// =============================================================================
+
+System GameAPI = {
+  Property language = "Go 1.25 (go.mod: go 1.25.0)";
+  Property module = "API";
+  Property listen = ":8081";
+  Property framework = "Gin 1.12 with gin-contrib/cors 1.7";
+  Property orm = "GORM 1.31 with the MySQL driver (gorm.io/driver/mysql). go.mod also lists gorm.io/driver/sqlite and mattn/go-sqlite3; database.go opens MySQL only.";
+  Property cache = "go-redis v9, plus a generic cached[T] helper with singleflight (api/services/cache.go)";
+  Property auth = "golang-jwt v5. HS256 only. exp required. Secret must be at least 32 bytes (authentication/secret.go).";
+  Property env = "GIN_MODE (read by Gin), GAME_URL, SITE_URL, JWT_SECRET, DB_HOST, DB_NAME, DB_USER, DB_PASSWORD, REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_DATABASE. CITY_BUILDER_TEST_MYSQL_DSN is read by the tests only.";
+  Property tests = "Colocated *_test.go. Run: go test -race ./... Lint: golangci-lint run (AGENTS.md).";
+
+  Component Bootstrap = {
+    Property file = "main.go";
+    Property sequence = "authentication.InitJwtSecret -> database.InitDB -> redis.InitRedis -> cron.StartCronJobs(context.Background()) -> routing.InitRouter";
+    Property failure = "DB and Redis connection failures log.Fatalf at startup. A listen error in InitRouter is swallowed (see Drift).";
+  };
+
+  Component Routing = {
+    Property file = "routing/router.go";
+    Property groups = "Auth group '/' for /maps routes. Auth group '/game' for player routes. Public: /register, /login, /logout, /news.";
+    Property cors = "AllowOrigins = [GAME_URL, SITE_URL]; AllowCredentials true; methods GET POST PUT DELETE OPTIONS; headers Origin, Content-Type, Authorization; ExposeHeaders Content-Length; MaxAge 12 h.";
+    Port http;
+  };
+
+  Component Authentication = {
+    Property file = "authentication/middleware.go, authentication/secret.go";
+    Property rule = "AuthMiddleware reads cookie auth_token first, else Authorization: Bearer. Verifies the HS256 JWT with exp required. The sub claim is the player id, parsed as uint32, and is stored in the Gin context. authentication.PlayerID(c) returns it.";
+    Property login = "services.Login sets auth_token with Path /, MaxAge 86400, HttpOnly true, Secure false (waits on TLS), SameSite Lax (api/services/authentificationService.go). Logout (controllers/authenticationController.go) writes an expired HttpOnly cookie.";
+    Port middleware;
+  };
+
+  Component Controllers = {
+    Property path = "api/controllers/";
+    Property handlers = "authenticationController (HandleRegister, HandleLogin, HandleLogout, requirePlayerID), mapController, buildingsController, buildingProductionController, playerBuildingsController, playerInventoryController, itemsController, roadsController, researchController, timeController, newsController";
+  };
+
+  Component Services = {
+    Property path = "api/services/";
+    Property files = "authentificationService, buildingUpgrade, buildingLevelDetails, buildingProductionService, buildingsService, playerBuildingsService, playerInventoryService, populationService, roadsService, mapService, researchService, itemsService, newsService";
+    Port db;
+    Port cache;
+    Port jobs;
+  };
+
+  Component CacheHelper = {
+    Property file = "api/services/cache.go";
+    Property keyVersion = "v4 (cacheKeyVersion, cache.go:20). Bump it when a cached DTO changes shape. cache_test.go TestCachedDTOShapesMatchKeyVersion checks it.";
+    Property opTimeout = "500 ms per Redis call (cacheOpTimeout). Cache read or write failures are logged; the request falls back to the database.";
+    Property loadTimeout = "10 s (cacheLoadTimeout). The shared load is detached from the request context (context.WithoutCancel), so one caller cancelling does not cancel the load for the others.";
+    Property writes = "Asynchronous (startCacheWrite runs go write()). Tests swap it for a synchronous version.";
+    Property singleflight = "Concurrent misses for the same key share one load. Each caller gets its own decoded copy.";
+  };
+
+  Component DTOs = {
+    Property path = "api/dto/ (requests/, responses/)";
+    Property rule = "Wire shapes. Mirrored by hand in city_builder-game/src/net/protocol.ts.";
+  };
+
+  Component Models = {
+    Property path = "models/ (20 files)";
+    Property entities = "Building, BuildingLevel, BuildingCategory, BuildingConstructionCost, BuildingProduction, Item, ItemRecipe, ItemRecipeInput, Map, Terrain, Tile, Road, RoadType, Intersection, News, Player, PlayerBuilding, PlayerBuildingProduction, PlayerInventory, PlayerInventoryItem";
+    Property rule = "Mirror of the CMS migrations. The CMS owns the schema.";
+  };
+
+  Component Database = {
+    Property file = "database/database.go";
+    Property dsn = "DB_USER:DB_PASSWORD@tcp(DB_HOST)/DB_NAME?charset=utf8mb4&parseTime=True&loc=Local, opened with gorm.io/driver/mysql. Failure is log.Fatalf.";
+    Port sql;
+  };
+
+  Component RedisClient = {
+    Property file = "redis/redis.go";
+    Property config = "REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_DATABASE. REDIS_DATABASE must parse as an int or the process exits.";
+    Property timeouts = "ContextTimeoutEnabled = true";
+    Port cache;
+  };
+
+  Component Cron = {
+    Property file = "cron/cron.go";
+    Property jobs = "Every 1 s: services.FinishDueBuildingUpgrades(ctx). Every 1 h: services.DeleteCollectedProductions().";
+    Property stop = "Stops on context cancellation. main passes context.Background(), so in practice it runs until the process exits.";
+    Port jobs;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Connectors
+  // ---------------------------------------------------------------------------
+
+  Connector ClientHTTP = {
+    Property protocol = "HTTP/1.1 JSON on :8081";
+    Property callers = "city_builder-game, city_builder-site, browsers (see system-level BrowserToGameAPI)";
+    Role server;     // Routing.http
+  };
+
+  Connector MySQLWire = {
+    Property protocol = "MySQL via GORM";
+    Role client;     // Services.db
+    Role server;     // Database.sql
+  };
+
+  Connector RedisRESP = {
+    Property protocol = "RESP via go-redis";
+    Role client;     // Services.cache
+    Role server;     // RedisClient.cache
+  };
+
+  Connector InProcess = {
+    Property protocol = "Go call in the same process";
+    Role scheduler;  // Cron.jobs
+    Role worker;     // Services.jobs
+  };
+
+  Attachments {
+    Routing.http to ClientHTTP.server;
+    Services.db to MySQLWire.client;
+    Database.sql to MySQLWire.server;
+    Services.cache to RedisRESP.client;
+    RedisClient.cache to RedisRESP.server;
+    Cron.jobs to InProcess.scheduler;
+    Services.jobs to InProcess.worker;
+  };
+
+  // ---------------------------------------------------------------------------
+  // Interface: every route, mapped to its handler (routing/router.go is authoritative)
+  // ---------------------------------------------------------------------------
+
+  Interface Endpoints = {
+    Endpoint "POST /register"                                                              -> controllers.HandleRegister;
+    Endpoint "POST /login"                                                                 -> controllers.HandleLogin;
+    Endpoint "POST /logout"                                                                -> controllers.HandleLogout;
+    Endpoint "GET /news"                                                                   -> controllers.GetNews;
+    Endpoint "GET /maps"                                                                   -> controllers.GetMaps;                  [auth];
+    Endpoint "GET /maps/continents"                                                        -> controllers.GetContinentAccess;       [auth];
+    Endpoint "GET /maps/atlas"                                                             -> controllers.GetAtlasMarkers;          [auth];
+    Endpoint "GET /maps/first"                                                             -> controllers.GetFirstMap;              [auth];
+    Endpoint "GET /game/get_player"                                                        -> controllers.GetPlayer;                [auth];
+    Endpoint "GET /game/current_timestamp"                                                 -> controllers.GetCurrentTimestamp;      [auth];
+    Endpoint "GET /game/map/:id"                                                           -> controllers.GetMap;                   [auth];
+    Endpoint "GET /game/tiles"                                                             -> controllers.GetTiles;                 [auth];
+    Endpoint "GET /game/buildings"                                                         -> controllers.GetBuildings;             [auth];
+    Endpoint "GET /game/items"                                                             -> controllers.GetItems;                 [auth];
+    Endpoint "GET /game/roads/:map_id"                                                     -> controllers.GetRoads;                 [auth];
+    Endpoint "GET /game/get_player_buildings/:map_id"                                      -> controllers.GetPlayerBuildings;       [auth];
+    Endpoint "GET /game/get_player_inventories/:map_id"                                    -> controllers.GetPlayerInventories;     [auth];
+    Endpoint "GET /game/get_player_population/:map_id"                                     -> controllers.GetPlayerPopulation;      [auth];
+    Endpoint "GET /game/research"                                                          -> controllers.GetResearch;              [auth];
+    Endpoint "POST /game/research/:research_id"                                            -> controllers.StartResearch;            [auth];
+    Endpoint "POST /game/add_building"                                                     -> controllers.AddPlayerBuilding;        [auth];
+    Endpoint "DELETE /game/remove_player_building/:player_building_id"                     -> controllers.DeletePlayerBuilding;     [auth];
+    Endpoint "POST /game/upgrade_building/:player_building_id/:level_id"                   -> controllers.UpgradeBuilding;          [auth];
+    Endpoint "POST /game/start_production/:player_building_id/:building_production_id"     -> controllers.StartBuildingProduction;  [auth];
+    Endpoint "PUT /game/collect_production/:player_building_id/:building_production_id"    -> controllers.CollectBuildingProduction; [auth];
+  };
+
+  // ---------------------------------------------------------------------------
+  // Deployment
+  // ---------------------------------------------------------------------------
+
+  Property image = "Dockerfile: golang:1.25-alpine builder. Runs 'go mod tidy' and 'go mod download' inside the build, then CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o main. Runtime: alpine:3.19 with ca-certificates. EXPOSE 8081.";
+  Property ci = ".github/workflows/deploy.yml, on push to master, self-hosted runner. Job 1 builds and pushes ghcr.io/tudopacu/city_builder-api:<sha>. Job 2 sends repository_dispatch 'update-image' (app go-api) to city_builder-infrastructure. Job 2's image string is malformed (see Drift).";
+
+  // ---------------------------------------------------------------------------
+  // Drift: where the repo and its docs or config disagree (checked 2026-12-17)
+  // ---------------------------------------------------------------------------
+
+  Drift ApiDrift = {
+    Property swallowedListenError = "routing/router.go InitRouter returns silently when r.Run fails. main then returns with exit status 0 and no error log, after the 'listening on :8081' line.";
+    Property unusedSqlite = "go.mod lists gorm.io/driver/sqlite and mattn/go-sqlite3. database.go opens MySQL only.";
+    Property agentsPaths = "AGENTS.md names backend/internal/store/player_store.go and backend/internal/validator/. Neither exists here. Validation lives in api/services.";
+    Property redisKeys = "No player:{id}:state keys or write-behind sync were found (AGENTS.md describes them).";
+    Property dispatchImage = "deploy.yml, job deploy-to-k8s: client-payload image is ghcr.io/tudopacu/city_builder-api${IMAGE_NAME}:${sha}. IMAGE_NAME already holds tudopacu/city_builder-api, so the result repeats the path. Use ghcr.io/${IMAGE_NAME}:${sha}, as the build step does. go-api.yaml currently holds a valid tag, so the bug has not reached the cluster yet.";
+    Property loginCookie = "services.Login writes auth_token with HttpOnly true and Secure false (api/services/authentificationService.go, TODO on Secure). Secure waits on TLS: the apps are served over plain HTTP, and browsers drop Secure cookies there. Once TLS is in place, set Secure and assert it in the login tests.";
+    Property noRevocation = "Logout only expires the cookie. Tokens are not revoked server-side and are valid until exp (24 h).";
+    Property dockerTidy = "The Dockerfile runs 'go mod tidy' during the image build. The image can therefore differ from the committed go.mod and go.sum. Run tidy locally and commit the result, then remove it from the Dockerfile.";
+  };
+
+  // ---------------------------------------------------------------------------
+  // Constraints
+  // ---------------------------------------------------------------------------
+
+  Constraint PlayerScope = "Player-scoped handlers read the player from the token (authentication.PlayerID, or the controllers' requirePlayerID helper). Never accept a player id from the URL or body.";
+  Constraint ErrorWrapping = "Wrap errors with context, for example fmt.Errorf(\"tick building %d: %w\", id, err). Pass context.Context first on DB and Redis calls (AGENTS.md).";
+  Constraint CacheVersioning = "Bump cacheKeyVersion when a cached DTO changes shape.";
+  Constraint SchemaFromCMS = "No SQL migration files in this repo. Update models here to match CMS migrations.";

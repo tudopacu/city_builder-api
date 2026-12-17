@@ -17,7 +17,7 @@ func newPlayerInventoryServiceTestDB(t *testing.T) *gorm.DB {
 			item_id INTEGER, quantity INTEGER, created_at DATETIME, updated_at DATETIME,
 			UNIQUE(player_inventory_id, item_id))`,
 		`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT, type TEXT, description TEXT,
-			icon_url TEXT, is_tradeable BOOLEAN, created_at DATETIME, updated_at DATETIME)`,
+			image_url TEXT, is_tradeable BOOLEAN, created_at DATETIME, updated_at DATETIME)`,
 		`CREATE TABLE player_buildings (id INTEGER PRIMARY KEY, player_id INTEGER, map_id INTEGER,
 			building_id INTEGER, building_level_id INTEGER, x INTEGER, y INTEGER)`,
 		`CREATE TABLE buildings (id INTEGER PRIMARY KEY, name TEXT, building_category_id INTEGER)`,

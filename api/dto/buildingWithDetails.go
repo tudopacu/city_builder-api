@@ -14,7 +14,13 @@ type BuildingProductionItem struct {
 	ProductionTimeSeconds int    `json:"production_time_seconds"`
 }
 
+type BuildingLevelImage struct {
+	Level    uint   `json:"level"`
+	ImageURL string `json:"image_url"`
+}
+
 type BuildingWithDetails struct {
+	LevelImages        []BuildingLevelImage     `json:"level_images,omitempty"`
 	ID                 uint                     `json:"id"`
 	Name               string                   `json:"name"`
 	ImageURL           *string                  `json:"image_url,omitempty"`

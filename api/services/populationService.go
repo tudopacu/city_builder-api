@@ -38,19 +38,24 @@ func loadPopulation(tx *gorm.DB, playerID, mapID uint, lock bool) (dto.Populatio
 		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 
-	var levelIDs []uint
-	if err := query.Pluck("building_level_id", &levelIDs).Error; err != nil {
+	var buildings []struct {
+		BuildingLevelID           uint
+		UpgradePopulationReserved int
+	}
+	if err := query.Find(&buildings).Error; err != nil {
 		log.Default().Printf("failed to load buildings for population of player_id %d on map_id %d: %s", playerID, mapID, err)
 		return dto.Population{}, fmt.Errorf("failed to load population")
 	}
-	if len(levelIDs) == 0 {
+	if len(buildings) == 0 {
 		return dto.Population{}, nil
 	}
 
 	// Count how many buildings sit on each level, then look the levels up once.
 	buildingsPerLevel := make(map[uint]int)
-	for _, levelID := range levelIDs {
-		buildingsPerLevel[levelID]++
+	reserved := 0
+	for _, b := range buildings {
+		buildingsPerLevel[b.BuildingLevelID]++
+		reserved += b.UpgradePopulationReserved
 	}
 	uniqueLevelIDs := make([]uint, 0, len(buildingsPerLevel))
 	for levelID := range buildingsPerLevel {
@@ -70,7 +75,7 @@ func loadPopulation(tx *gorm.DB, playerID, mapID uint, lock bool) (dto.Populatio
 		used += count * level.PopulationCost
 	}
 
-	return dto.Population{Total: total, Used: used, Available: total - used}, nil
+	return dto.Population{Total: total, Used: used, Available: total - used - reserved}, nil
 }
 
 // lockPlayerForPopulation serializes building changes for one player, so two
@@ -116,7 +121,7 @@ func ensurePopulationAvailable(tx *gorm.DB, playerID, mapID uint, required int) 
 // and uses `cost` leaves the player with total-capacity housing and used-cost
 // population in use, and that must still fit. The caller must already hold the
 // player lock.
-func ensureRemovalKeepsPopulationValid(tx *gorm.DB, playerID, mapID uint, capacity, cost int) error {
+func ensureRemovalKeepsPopulationValid(tx *gorm.DB, playerID, mapID uint, capacity, cost, reservation int) error {
 	if capacity <= 0 {
 		// Removing a building that provides no housing only frees population.
 		return nil
@@ -129,7 +134,7 @@ func ensureRemovalKeepsPopulationValid(tx *gorm.DB, playerID, mapID uint, capaci
 
 	remainingTotal := population.Total - capacity
 	remainingUsed := population.Used - cost
-	if remainingTotal < remainingUsed {
+	if population.Available+reservation-capacity+cost < 0 {
 		return populationConflictError{message: fmt.Sprintf(
 			"cannot remove housing: %d population is in use but only %d would remain",
 			remainingUsed, remainingTotal,

@@ -31,12 +31,12 @@ func TestItemModel(t *testing.T) {
 }
 
 func TestItemToDTO(t *testing.T) {
-	iconURL := "http://example.com/icon.png"
+	imageURL := "http://example.com/icon.png"
 	item := Item{
 		ID:      1,
 		Name:    "Test Item",
 		Type:    "resource",
-		IconURL: &iconURL,
+		ImageURL: &imageURL,
 	}
 
 	itemDTO := item.ToDTO()
@@ -53,8 +53,8 @@ func TestItemToDTO(t *testing.T) {
 		t.Errorf("Expected Type to be 'resource', got '%s'", itemDTO.Type)
 	}
 
-	if itemDTO.IconURL == nil || *itemDTO.IconURL != iconURL {
-		t.Errorf("Expected IconURL to be '%s', got %v", iconURL, itemDTO.IconURL)
+	if itemDTO.ImageURL == nil || *itemDTO.ImageURL != imageURL {
+		t.Errorf("Expected ImageURL to be '%s', got %v", imageURL, itemDTO.ImageURL)
 	}
 }
 

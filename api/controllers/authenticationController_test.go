@@ -173,6 +173,9 @@ func TestHandleLoginReturnsPlayerAndUsableAuthenticationCookie(t *testing.T) {
 	if cookie.SameSite != http.SameSiteLaxMode {
 		t.Errorf("cookie SameSite = %v, want Lax", cookie.SameSite)
 	}
+	if !cookie.HttpOnly {
+		t.Error("authentication cookie is not HttpOnly, so page scripts could read the session token")
+	}
 	if cookie.Expires.Before(before.Add(24*time.Hour).Truncate(time.Second)) || cookie.Expires.After(after.Add(24*time.Hour)) {
 		t.Errorf("cookie expiry = %v, want 24 hours from login", cookie.Expires)
 	}

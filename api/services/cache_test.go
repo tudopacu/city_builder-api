@@ -28,7 +28,7 @@ func TestGetAllBuildingsIgnoresUnversionedCacheEntry(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("buildings = %#v, error = %v, want %#v", got, err, want)
 	}
-	if !reflect.DeepEqual(cache.gets, []string{"v2:buildings:all"}) {
+	if !reflect.DeepEqual(cache.gets, []string{"v4:buildings:all"}) {
 		t.Fatalf("cache reads = %v, want only the versioned key", cache.gets)
 	}
 }
@@ -72,7 +72,7 @@ func TestCachedSharesConcurrentLoads(t *testing.T) {
 			t.Fatalf("callers share a result: %v", results[1])
 		}
 	})
-	if !reflect.DeepEqual(cache.sets, []string{"v2:shared:test"}) {
+	if !reflect.DeepEqual(cache.sets, []string{"v4:shared:test"}) {
 		t.Fatalf("cache writes = %v, want one", cache.sets)
 	}
 }
@@ -92,8 +92,8 @@ func TestCachedReturnsBeforeCacheWrite(t *testing.T) {
 		t.Fatalf("pending writes = %d, cache writes = %v; want the write deferred", len(pending), cache.sets)
 	}
 	pending[0]()
-	if cache.values["v2:async:test"] != "[1]" {
-		t.Fatalf("cache entry = %q", cache.values["v2:async:test"])
+	if cache.values["v4:async:test"] != "[1]" {
+		t.Fatalf("cache entry = %q", cache.values["v4:async:test"])
 	}
 }
 
@@ -142,6 +142,8 @@ func TestReadCacheLogsOnlyCacheFailures(t *testing.T) {
 func TestCachedDTOShapesMatchKeyVersion(t *testing.T) {
 	recorded := map[string]string{
 		"v2": "72daff780bf588ff",
+		"v3": "8537096bc1d1ed02",
+		"v4": "3b74b21b2dfea52e",
 	}
 	shapes := []reflect.Type{
 		reflect.TypeFor[[]dto.BuildingWithDetails](),

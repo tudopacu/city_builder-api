@@ -44,6 +44,7 @@ func newCollectionTestDB(t *testing.T) *gorm.DB {
 			production_time_seconds INTEGER, quantity INTEGER,
 			created_at DATETIME, updated_at DATETIME)`,
 		`CREATE TABLE player_building_productions (
+			output_quantity INTEGER,
 			id INTEGER PRIMARY KEY, player_id INTEGER, player_building_id INTEGER,
 			building_production_id INTEGER, end_time DATETIME, status TEXT,
 			created_at DATETIME, updated_at DATETIME)`,

@@ -35,6 +35,12 @@ func GetFirstMap(ctx context.Context) (*dto.MapSummary, error) {
 }
 
 func GetContinentAccess(ctx context.Context, playerID uint) ([]dto.ContinentAccess, error) {
+	if err := database.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		_, _, err := settleResearch(tx, playerID)
+		return err
+	}); err != nil {
+		return nil, err
+	}
 	rules := make([]dto.ContinentAccess, 0)
 	// Match the CMS age ordering, including its ID tie-breaker.
 	err := database.DB.WithContext(ctx).Table("continent_unlocks AS rule").

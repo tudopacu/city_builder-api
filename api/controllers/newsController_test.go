@@ -106,7 +106,7 @@ func TestGetNewsReusesCachedPage(t *testing.T) {
 	if first.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", first.Code, first.Body.String())
 	}
-	cache.waitForWrite(t, "v2:news:page:2:size:1")
+	cache.waitForWrite(t, "v4:news:page:2:size:1")
 	// The same page remains available from cache, while other pages still
 	// need the database. This also checks that cached metadata survives.
 	execControllerSQL(t, db, `DROP TABLE news`)

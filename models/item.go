@@ -10,7 +10,7 @@ type Item struct {
 	Name        string    `gorm:"not null"`
 	Description *string   `gorm:"type:text"`
 	Type        string    `gorm:"size:50;not null;index:idx_items_type"`
-	IconURL     *string   `gorm:"type:varchar(255)"`
+	ImageURL     *string   `gorm:"type:varchar(255)"`
 	IsTradeable bool      `gorm:"not null;default:true"`
 	CreatedAt   time.Time `gorm:"autoCreateTime"`
 	UpdatedAt   *time.Time
@@ -32,7 +32,7 @@ func (i Item) ToDTO() dto.Item {
 		Name:        i.Name,
 		Description: i.Description,
 		Type:        i.Type,
-		IconURL:     i.IconURL,
+		ImageURL:     i.ImageURL,
 		IsTradeable: i.IsTradeable,
 	}
 }

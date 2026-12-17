@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 const (
@@ -22,12 +24,12 @@ func GetAllBuildings(ctx context.Context) ([]dto.BuildingWithDetails, error) {
 func loadBuildings(ctx context.Context) ([]dto.BuildingWithDetails, error) {
 	var buildings []models.Building
 
-	// New buildings are always placed at level 1, so only that level is needed.
+	// List level-one placement stats alongside the artwork for upgrades.
 	if err := database.DB.WithContext(ctx).
 		Preload("Category").
 		Preload("ConstructionCosts.Item").
 		Preload("Productions.Item").
-		Preload("Levels", "level = ?", 1).
+		Preload("Levels", func(query *gorm.DB) *gorm.DB { return query.Order("level ASC") }).
 		Order("id ASC").
 		Find(&buildings).Error; err != nil {
 		log.Default().Println("failed to fetch buildings", err)
@@ -38,11 +40,17 @@ func loadBuildings(ctx context.Context) ([]dto.BuildingWithDetails, error) {
 	for _, building := range buildings {
 		// AddPlayerBuilding rejects buildings without a level 1 row, so listing
 		// them would offer the player something that can never be placed.
-		if len(building.Levels) == 0 {
+		if len(building.Levels) == 0 || building.Levels[0].Level != 1 {
 			log.Default().Printf("building %d has no level 1, leaving it out of the catalog", building.ID)
 			continue
 		}
 		level := building.Levels[0]
+		var levelImages []dto.BuildingLevelImage
+		for _, upgrade := range building.Levels[1:] {
+			if upgrade.ImageURL != nil && *upgrade.ImageURL != "" {
+				levelImages = append(levelImages, dto.BuildingLevelImage{Level: upgrade.Level, ImageURL: *upgrade.ImageURL})
+			}
+		}
 
 		costs := make([]dto.BuildingCost, 0, len(building.ConstructionCosts))
 		for _, cost := range building.ConstructionCosts {
@@ -68,6 +76,7 @@ func loadBuildings(ctx context.Context) ([]dto.BuildingWithDetails, error) {
 			ID:                 building.ID,
 			Name:               building.Name,
 			ImageURL:           building.ImageURL,
+			LevelImages:        levelImages,
 			Description:        building.Description,
 			Width:              building.Width,
 			Length:             building.Length,

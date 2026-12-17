@@ -146,6 +146,9 @@ func TestLoginReturnsPlayerAndSignedExpiringCookie(t *testing.T) {
 	if cookie == nil || cookie.Name != "auth_token" || cookie.Path != "/" || cookie.Value == "" || cookie.MaxAge != 86400 || cookie.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("unexpected login cookie: %v", cookie)
 	}
+	if !cookie.HttpOnly {
+		t.Error("login cookie is not HttpOnly, so page scripts could read the session token")
+	}
 	if cookie.Expires.Before(before.Add(24*time.Hour)) || cookie.Expires.After(after.Add(24*time.Hour)) {
 		t.Fatalf("cookie expiry = %v, want 24 hours after login", cookie.Expires)
 	}

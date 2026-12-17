@@ -1,6 +1,14 @@
 package dto
 
+// Upgrade deadlines and server time are Unix milliseconds.
+type BuildingUpgrade struct {
+	Level      uint  `json:"level"`
+	FinishesAt int64 `json:"finishes_at"`
+	ServerTime int64 `json:"server_time"`
+}
+
 type PlayerBuilding struct {
+	Upgrade                   *BuildingUpgrade           `json:"upgrade,omitempty"`
 	ID                        uint                       `json:"id"`
 	Building                  *Building                  `json:"building"`
 	BuildingLevel             uint                       `json:"level"`

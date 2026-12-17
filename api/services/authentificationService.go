@@ -76,14 +76,16 @@ func Login(request requests.PlayerLoginRequest) (int, responses.PlayerLoginRespo
 		return http.StatusInternalServerError, responses.PlayerLoginResponse{Error: "Failed to create token"}, nil
 	}
 
-	// TODO: Enable HttpOnly and Secure for production session cookies, and review
-	// SameSite for the deployed frontend/API origins.
+	// HttpOnly keeps page scripts from reading the token; clients check the session
+	// with GET /game/get_player instead.
+	// TODO: Set Secure once the apps are served over TLS. They are plain HTTP today,
+	// and browsers drop Secure cookies on HTTP, so login would stop working.
 	cookie := &http.Cookie{
 		Name:     "auth_token",
 		Value:    signed,
 		Path:     "/",
 		Expires:  expiresAt,
-		HttpOnly: false,
+		HttpOnly: true,
 		Secure:   false,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   3600 * 24,

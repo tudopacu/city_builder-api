@@ -145,9 +145,12 @@ func validateTerrainForBuilding(tx *gorm.DB, mapID uint, x, y, width, length int
 	return nil
 }
 
-func checkBuildingOverlap(tx *gorm.DB, mapID uint, x, y, width, length int) error {
+// checkBuildingOverlap compares the new footprint only with the placing player's own
+// buildings. Other players' buildings neither block a placement nor reveal their
+// footprint through the error, so every player builds on the map independently.
+func checkBuildingOverlap(tx *gorm.DB, playerID, mapID uint, x, y, width, length int) error {
 	var existingBuildings []models.PlayerBuilding
-	if err := tx.Preload("Building").Where("map_id = ?", mapID).Find(&existingBuildings).Error; err != nil {
+	if err := tx.Preload("Building").Where("player_id = ? AND map_id = ?", playerID, mapID).Find(&existingBuildings).Error; err != nil {
 		log.Default().Printf("failed to fetch existing buildings on map_id %d: %s", mapID, err)
 		return fmt.Errorf("failed to validate building placement")
 	}
@@ -172,9 +175,20 @@ func checkBuildingOverlap(tx *gorm.DB, mapID uint, x, y, width, length int) erro
 	return nil
 }
 
-func lockMapForPlacement(tx *gorm.DB, mapID uint) error {
+// loadMapForPlacement reads the map's size and confirms the map exists. It takes no
+// row lock: overlap and population are per player, and the player lock taken first
+// serializes that player's placements. Terrain is static, so nothing else needs locking.
+func loadMapForPlacement(tx *gorm.DB, mapID uint) (models.Map, error) {
 	var mapModel models.Map
-	return tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).First(&mapModel, mapID).Error
+	err := tx.Select("id", "width", "length").First(&mapModel, mapID).Error
+	return mapModel, err
+}
+
+// buildingFitsMap reports whether a building anchored at (x, y) lies inside the map.
+// Map tiles run from 0 to width-1 and 0 to length-1. The client supplies x and y, so
+// the comparison is written to avoid overflow: x+width would wrap near the 64-bit limit.
+func buildingFitsMap(mapModel models.Map, x, y, width, length int) bool {
+	return x <= mapModel.Width-width && y <= mapModel.Length-length
 }
 
 func createPlayerBuilding(tx *gorm.DB, playerID uint, request requests.AddBuildingRequest, buildingLevelID uint) (*models.PlayerBuilding, error) {
@@ -274,19 +288,19 @@ func AddPlayerBuilding(playerID uint, request requests.AddBuildingRequest) (int,
 	statusCode := http.StatusInternalServerError
 	var playerBuilding *models.PlayerBuilding
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		// Serialize population changes for the player first, as removal does.
+		// Serialize this player's population and building changes first, as removal does.
+		// The player lock is taken before any non-locking read, so the overlap check below
+		// sees this player's placements that committed while this request waited.
 		if err := lockPlayerForPopulation(tx, playerID); err != nil {
 			return err
 		}
-		// Overlap is map-wide, so placements by different players must share a lock.
-		// Acquire it before any non-locking reads establish a MySQL snapshot, so
-		// the overlap check sees placements that committed while this request waited.
-		if err := lockMapForPlacement(tx, request.MapID); err != nil {
+		mapModel, err := loadMapForPlacement(tx, request.MapID)
+		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				statusCode = http.StatusNotFound
 				return fmt.Errorf("map not found")
 			}
-			return fmt.Errorf("failed to lock map for placement: %w", err)
+			return fmt.Errorf("failed to load map for placement: %w", err)
 		}
 
 		building, buildingLevel, err := getBuildingWithLevel(tx, request.BuildingID)
@@ -295,6 +309,11 @@ func AddPlayerBuilding(playerID uint, request requests.AddBuildingRequest) (int,
 				statusCode = http.StatusNotFound
 			}
 			return err
+		}
+
+		if !buildingFitsMap(mapModel, request.X, request.Y, building.Width, building.Length) {
+			statusCode = http.StatusBadRequest
+			return fmt.Errorf("building is outside the map")
 		}
 
 		if unlockStatus, err := requireUnlock(unlockedLevels(tx, playerID, time.Now().Unix()).Where("l.id = ?", buildingLevel.ID), "Research this building before placing it."); err != nil {
@@ -309,7 +328,7 @@ func AddPlayerBuilding(playerID uint, request requests.AddBuildingRequest) (int,
 			return err
 		}
 
-		if err := checkBuildingOverlap(tx, request.MapID, request.X, request.Y, building.Width, building.Length); err != nil {
+		if err := checkBuildingOverlap(tx, playerID, request.MapID, request.X, request.Y, building.Width, building.Length); err != nil {
 			if err.Error() != "failed to validate building placement" {
 				statusCode = http.StatusBadRequest
 			}

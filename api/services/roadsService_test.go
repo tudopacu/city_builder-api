@@ -46,6 +46,31 @@ func TestGetRoadsByPlayerAndMapReturnsScopedDetails(t *testing.T) {
 	}
 }
 
+// A road from player 2's intersection to player 3's must not reach player 2, because the
+// response would reveal player 3's intersection position.
+func TestGetRoadsByPlayerAndMapHidesRoadsEndingAtAnotherPlayer(t *testing.T) {
+	db := seedRoadsServiceDB(t)
+	execServiceTestSQL(t, db,
+		`INSERT INTO intersections (id, player_id, map_id, x, y) VALUES (23, 3, 9, 5, 6)`,
+		`INSERT INTO roads (id, start_intersection_id, end_intersection_id, road_type_id) VALUES (10, 12, 23, 3)`,
+	)
+
+	got, err := GetRoadsByPlayerAndMap(2, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]uint, 0, len(got))
+	for _, road := range got {
+		ids = append(ids, road.ID)
+		if road.EndIntersection.ID == 23 {
+			t.Fatalf("road %d exposes another player's intersection: %#v", road.ID, road.EndIntersection)
+		}
+	}
+	if want := []uint{5, 8}; !reflect.DeepEqual(ids, want) {
+		t.Fatalf("road IDs = %v, want %v", ids, want)
+	}
+}
+
 func TestGetRoadsByPlayerAndMapReturnsEmptyNonNilSlice(t *testing.T) {
 	seedRoadsServiceDB(t)
 	for _, test := range []struct {

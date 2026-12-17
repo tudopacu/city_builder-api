@@ -31,9 +31,10 @@ System GameAPI = {
   };
 
   Component Authentication = {
-    Property file = "authentication/middleware.go, authentication/secret.go";
-    Property rule = "AuthMiddleware reads cookie auth_token first, else Authorization: Bearer. Verifies the HS256 JWT with exp required. The sub claim is the player id, parsed as uint32, and is stored in the Gin context. authentication.PlayerID(c) returns it.";
-    Property login = "services.Login sets auth_token with Path /, MaxAge 86400, HttpOnly true, Secure false (waits on TLS), SameSite Lax (api/services/authentificationService.go). Logout (controllers/authenticationController.go) writes an expired HttpOnly cookie.";
+    Property file = "authentication/middleware.go, authentication/secret.go, authentication/token.go, authentication/revocation.go";
+    Property rule = "AuthMiddleware reads cookie auth_token first, else Authorization: Bearer. Verifies the HS256 JWT with exp required. Refuses tokens without a jti claim, and tokens whose jti is revoked in Redis (auth:revoked_token:<jti>). A Redis error returns 503 and fails closed. The sub claim is the player id, parsed as uint32, and is stored in the Gin context. authentication.PlayerID(c) returns it.";
+    Property login = "controllers.HandleLogin calls services.LoginWithThrottle (api/services/loginThrottle.go). It counts attempts per normalized username in Redis (auth:login_attempts:<sha256>, 10 attempts per 15-minute window) and returns 429 past the limit. A Redis error returns 503. Per-IP limiting is not implemented. services.Login issues a token with a jti. authentication.SessionCookie sets auth_token with Path /, MaxAge 86400, HttpOnly true, SameSite Lax, and Secure only when AUTH_COOKIE_SECURE=true.";
+    Property logout = "controllers.HandleLogout revokes the token's jti in Redis, with TTL equal to the token's remaining life, then writes an expired HttpOnly cookie. If revocation fails it returns 503 and keeps the cookie.";
     Port middleware;
   };
 
@@ -177,8 +178,8 @@ System GameAPI = {
     Property agentsPaths = "AGENTS.md names backend/internal/store/player_store.go and backend/internal/validator/. Neither exists here. Validation lives in api/services.";
     Property redisKeys = "No player:{id}:state keys or write-behind sync were found (AGENTS.md describes them).";
     Property dispatchImage = "deploy.yml, job deploy-to-k8s: client-payload image is ghcr.io/tudopacu/city_builder-api${IMAGE_NAME}:${sha}. IMAGE_NAME already holds tudopacu/city_builder-api, so the result repeats the path. Use ghcr.io/${IMAGE_NAME}:${sha}, as the build step does. go-api.yaml currently holds a valid tag, so the bug has not reached the cluster yet.";
-    Property loginCookie = "services.Login writes auth_token with HttpOnly true and Secure false (api/services/authentificationService.go, TODO on Secure). Secure waits on TLS: the apps are served over plain HTTP, and browsers drop Secure cookies there. Once TLS is in place, set Secure and assert it in the login tests.";
-    Property noRevocation = "Logout only expires the cookie. Tokens are not revoked server-side and are valid until exp (24 h).";
+    Property loginCookie = "The auth_token cookie is HttpOnly, and Secure is opt-in through AUTH_COOKIE_SECURE=true (authentication/token.go). This repo does not set that variable. Browsers drop Secure cookies over plain HTTP, so set it in the deployment only once TLS is live.";
+    Property partialRevocation = "Logout revokes the token's jti in Redis. Tokens are not revoked on password change or account disable, and they stay valid until logout or exp (24 h). A token issued before the jti claim existed is refused, so every player must log in again once after deploy.";
     Property dockerTidy = "The Dockerfile runs 'go mod tidy' during the image build. The image can therefore differ from the committed go.mod and go.sum. Run tidy locally and commit the result, then remove it from the Dockerfile.";
   };
 
@@ -187,6 +188,7 @@ System GameAPI = {
   // ---------------------------------------------------------------------------
 
   Constraint PlayerScope = "Player-scoped handlers read the player from the token (authentication.PlayerID, or the controllers' requirePlayerID helper). Never accept a player id from the URL or body.";
+  Constraint AuthRedis = "Login and every authenticated request depend on Redis (rate limit and revocation checks). The auth paths fail closed, so a Redis outage blocks login and the /game and /maps routes.";
   Constraint ErrorWrapping = "Wrap errors with context, for example fmt.Errorf(\"tick building %d: %w\", id, err). Pass context.Context first on DB and Redis calls (AGENTS.md).";
   Constraint CacheVersioning = "Bump cacheKeyVersion when a cached DTO changes shape.";
   Constraint SchemaFromCMS = "No SQL migration files in this repo. Update models here to match CMS migrations.";

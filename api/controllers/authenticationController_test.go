@@ -37,8 +37,12 @@ func seedAuthenticationPlayer(t *testing.T, db *gorm.DB) {
 
 func authenticationTestCookie(t *testing.T, subject string, expiresAt time.Time, secret []byte) *http.Cookie {
 	t.Helper()
+	tokenID, err := authentication.NewTokenID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
-		Subject: subject, ExpiresAt: jwt.NewNumericDate(expiresAt),
+		Subject: subject, ID: tokenID, ExpiresAt: jwt.NewNumericDate(expiresAt),
 	})
 	signed, err := token.SignedString(secret)
 	if err != nil {
@@ -49,7 +53,9 @@ func authenticationTestCookie(t *testing.T, subject string, expiresAt time.Time,
 
 // performGetPlayerRequest mounts GetPlayer behind the real AuthMiddleware, the
 // way routing.InitRouter does, because that is where the player ID comes from.
-func performGetPlayerRequest(authorization string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+func performGetPlayerRequest(t *testing.T, authorization string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	ensureControllerTestRedis(t)
 	router := gin.New()
 	router.GET("/game/get_player", (&authentication.Server{}).AuthMiddleware(), GetPlayer)
 	request := httptest.NewRequest(http.MethodGet, "/game/get_player", nil)
@@ -155,6 +161,7 @@ func TestHandleRegisterPropagatesPasswordHashFailure(t *testing.T) {
 
 func TestHandleLoginReturnsPlayerAndUsableAuthenticationCookie(t *testing.T) {
 	useAuthenticationTestSecret(t)
+	newControllerTestCache(t)
 	db := newAuthenticationControllerTestDB(t)
 	seedAuthenticationPlayer(t, db)
 	before := time.Now()
@@ -192,11 +199,12 @@ func TestHandleLoginReturnsPlayerAndUsableAuthenticationCookie(t *testing.T) {
 	if !claims.ExpiresAt.Time.Equal(cookie.Expires) {
 		t.Errorf("token expiry = %v, cookie expiry = %v", claims.ExpiresAt.Time, cookie.Expires)
 	}
-	playerResponse := performGetPlayerRequest("", cookie)
+	playerResponse := performGetPlayerRequest(t, "", cookie)
 	assertControllerJSON(t, playerResponse, http.StatusOK, `{"player":{"id":7,"username":"builder"}}`)
 }
 
 func TestHandleLoginRejectsInvalidCredentialsWithoutSettingCookie(t *testing.T) {
+	newControllerTestCache(t)
 	db := newAuthenticationControllerTestDB(t)
 	seedAuthenticationPlayer(t, db)
 	for _, tc := range []struct {
@@ -234,8 +242,30 @@ func TestHandleLogoutExpiresAuthenticationCookie(t *testing.T) {
 	}
 }
 
+func TestLogoutRevokesTheSessionToken(t *testing.T) {
+	useAuthenticationTestSecret(t)
+	newControllerTestCache(t)
+	db := newAuthenticationControllerTestDB(t)
+	seedAuthenticationPlayer(t, db)
+	login := performControllerRequest(http.MethodPost, "/login", "/login",
+		`{"username":"builder","password":"correct-password"}`, HandleLogin)
+	cookies := login.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("login cookies = %v, want one", cookies)
+	}
+	cookie := cookies[0]
+	assertControllerJSON(t, performGetPlayerRequest(t, "", cookie), http.StatusOK, `{"player":{"id":7,"username":"builder"}}`)
+
+	logout := performControllerRequest(http.MethodPost, "/logout", "/logout", "", HandleLogout, cookie)
+	assertControllerJSON(t, logout, http.StatusOK, `{"message":"logged out"}`)
+
+	// The browser drops the cookie on logout, but a copy of the token must stop working too.
+	assertControllerError(t, performGetPlayerRequest(t, "", cookie), http.StatusUnauthorized, "invalid token")
+	assertControllerError(t, performGetPlayerRequest(t, "Bearer "+cookie.Value), http.StatusUnauthorized, "invalid token")
+}
+
 func TestGetPlayerRequiresAuthentication(t *testing.T) {
-	response := performGetPlayerRequest("")
+	response := performGetPlayerRequest(t, "")
 	assertControllerError(t, response, http.StatusUnauthorized, "unauthenticated")
 
 	// Mounted without the middleware there is no player ID, so GetPlayer must refuse.
@@ -256,7 +286,7 @@ func TestGetPlayerRejectsInvalidAuthenticationCookies(t *testing.T) {
 		{name: "wrong signature", cookie: authenticationTestCookie(t, "7", time.Now().Add(time.Hour), []byte("different-test-secret")), error: "invalid token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			response := performGetPlayerRequest("", tc.cookie)
+			response := performGetPlayerRequest(t, "", tc.cookie)
 			assertControllerError(t, response, http.StatusUnauthorized, tc.error)
 		})
 	}
@@ -268,7 +298,7 @@ func TestGetPlayerRejectsSQLInTokenSubject(t *testing.T) {
 	seedAuthenticationPlayer(t, db)
 	cookie := authenticationTestCookie(t, "0 UNION SELECT id, password, email, password, created_at, last_login_at, status FROM players -- ",
 		time.Now().Add(time.Hour), authentication.JwtSecret)
-	response := performGetPlayerRequest("", cookie)
+	response := performGetPlayerRequest(t, "", cookie)
 	assertControllerError(t, response, http.StatusUnauthorized, "invalid user id in token")
 }
 
@@ -277,7 +307,7 @@ func TestGetPlayerAcceptsBearerToken(t *testing.T) {
 	db := newAuthenticationControllerTestDB(t)
 	seedAuthenticationPlayer(t, db)
 	token := authenticationTestCookie(t, "7", time.Now().Add(time.Hour), authentication.JwtSecret).Value
-	response := performGetPlayerRequest("Bearer " + token)
+	response := performGetPlayerRequest(t, "Bearer "+token)
 	assertControllerJSON(t, response, http.StatusOK, `{"player":{"id":7,"username":"builder"}}`)
 }
 
@@ -285,6 +315,6 @@ func TestGetPlayerReturnsNotFoundForMissingPlayer(t *testing.T) {
 	useAuthenticationTestSecret(t)
 	newAuthenticationControllerTestDB(t)
 	cookie := authenticationTestCookie(t, "999", time.Now().Add(time.Hour), authentication.JwtSecret)
-	response := performGetPlayerRequest("", cookie)
+	response := performGetPlayerRequest(t, "", cookie)
 	assertControllerError(t, response, http.StatusNotFound, "Player not found")
 }

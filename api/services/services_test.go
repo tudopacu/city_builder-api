@@ -62,8 +62,20 @@ type serviceTestCache struct {
 	ttls   map[string]time.Duration
 	getErr error
 	setErr error
-	gets   []string
-	sets   []string
+	// commandErr fails commands as an unreachable Redis would. When failCommand is set
+	// only that command fails, so one step of a larger operation can be broken.
+	commandErr  error
+	failCommand string
+	gets        []string
+	sets        []string
+}
+
+// has reports whether key holds a value, without recording a read.
+func (c *serviceTestCache) has(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.values[key]
+	return ok
 }
 
 func newServiceTestCache(t *testing.T) *serviceTestCache {
@@ -103,6 +115,10 @@ func (c *serviceTestCache) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		args := cmd.Args()
+		if c.commandErr != nil && (c.failCommand == "" || c.failCommand == cmd.Name()) {
+			cmd.SetErr(c.commandErr)
+			return c.commandErr
+		}
 		switch cmd.Name() {
 		case "get":
 			key := args[1].(string)
@@ -155,6 +171,37 @@ func (c *serviceTestCache) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 			}
 			c.Set(key, value)
 			cmd.(*redis.StatusCmd).SetVal("OK")
+			return nil
+		case "incr":
+			key := args[1].(string)
+			count, _ := strconv.ParseInt(c.values[key], 10, 64)
+			count++
+			c.values[key] = strconv.FormatInt(count, 10)
+			cmd.(*redis.IntCmd).SetVal(count)
+			return nil
+		case "expire":
+			// Expiry is not emulated: a counter lives until it is deleted.
+			cmd.(*redis.BoolCmd).SetVal(true)
+			return nil
+		case "exists":
+			var count int64
+			for _, arg := range args[1:] {
+				if _, ok := c.values[arg.(string)]; ok {
+					count++
+				}
+			}
+			cmd.(*redis.IntCmd).SetVal(count)
+			return nil
+		case "del":
+			var count int64
+			for _, arg := range args[1:] {
+				key := arg.(string)
+				if _, ok := c.values[key]; ok {
+					delete(c.values, key)
+					count++
+				}
+			}
+			cmd.(*redis.IntCmd).SetVal(count)
 			return nil
 		default:
 			err := fmt.Errorf("unsupported service cache command: %s", cmd.Name())

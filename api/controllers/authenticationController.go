@@ -6,7 +6,6 @@ import (
 	"API/authentication"
 	"github.com/gin-gonic/gin"
 	"net/http"
-	"time"
 )
 
 func HandleRegister(c *gin.Context) {
@@ -29,7 +28,7 @@ func HandleLogin(c *gin.Context) {
 		return
 	}
 
-	var statusCode, response, cookie = services.Login(request)
+	var statusCode, response, cookie = services.LoginWithThrottle(c.Request.Context(), request)
 
 	if cookie != nil {
 		http.SetCookie(c.Writer, cookie)
@@ -38,16 +37,18 @@ func HandleLogin(c *gin.Context) {
 	c.JSON(statusCode, response)
 }
 
+// HandleLogout revokes the session token on the server, so a copy of it stops working,
+// and clears the cookie in the browser. If the revocation cannot be stored, the cookie
+// is kept so the player can retry, and the token stays valid until then.
 func HandleLogout(c *gin.Context) {
-	cookie := &http.Cookie{
-		Name:     "auth_token",
-		Value:    "",
-		Path:     "/",
-		Expires:  time.Unix(0, 0),
-		MaxAge:   -1,
-		HttpOnly: true,
+	if token := authentication.TokenFromRequest(c.Request); token != "" {
+		if err := authentication.RevokeToken(c.Request.Context(), token); err != nil {
+			_ = c.Error(err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "logout failed, try again"})
+			return
+		}
 	}
-	http.SetCookie(c.Writer, cookie)
+	http.SetCookie(c.Writer, authentication.ExpiredSessionCookie())
 	c.JSON(http.StatusOK, gin.H{"message": "logged out"})
 }
 

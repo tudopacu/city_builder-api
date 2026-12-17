@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -53,10 +54,22 @@ func Register(request requests.PlayerRegistrationRequest) (int, responses.Player
 	return http.StatusOK, responses.PlayerRegistrationResponse{Player: &dto.Player{Id: player.ID, Username: player.Username}}
 }
 
+// timingDummyHash is compared against when a username does not exist. Without it the
+// response would return sooner for unknown usernames, and timing would reveal which
+// usernames exist. It uses the cost of real password hashes.
+var timingDummyHash = sync.OnceValue(func() []byte {
+	hash, err := bcrypt.GenerateFromPassword([]byte("timing-equalizer"), bcrypt.DefaultCost)
+	if err != nil {
+		return nil
+	}
+	return hash
+})
+
 func Login(request requests.PlayerLoginRequest) (int, responses.PlayerLoginResponse, *http.Cookie) {
 	var player models.Player
 
 	if err := database.DB.Where("username = ?", request.Username).First(&player).Error; err != nil {
+		_ = bcrypt.CompareHashAndPassword(timingDummyHash(), []byte(request.Password))
 		return http.StatusUnauthorized, responses.PlayerLoginResponse{Error: "Invalid credentials"}, nil
 	}
 
@@ -64,8 +77,14 @@ func Login(request requests.PlayerLoginRequest) (int, responses.PlayerLoginRespo
 		return http.StatusUnauthorized, responses.PlayerLoginResponse{Error: "Invalid credentials"}, nil
 	}
 
+	tokenID, err := authentication.NewTokenID()
+	if err != nil {
+		return http.StatusInternalServerError, responses.PlayerLoginResponse{Error: "Failed to create token"}, nil
+	}
+
 	expiresAt := time.Now().Add(24 * time.Hour)
 	claims := jwt.RegisteredClaims{
+		ID:        tokenID,
 		Subject:   fmt.Sprintf("%d", player.ID),
 		ExpiresAt: jwt.NewNumericDate(expiresAt),
 		IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -76,22 +95,7 @@ func Login(request requests.PlayerLoginRequest) (int, responses.PlayerLoginRespo
 		return http.StatusInternalServerError, responses.PlayerLoginResponse{Error: "Failed to create token"}, nil
 	}
 
-	// HttpOnly keeps page scripts from reading the token; clients check the session
-	// with GET /game/get_player instead.
-	// TODO: Set Secure once the apps are served over TLS. They are plain HTTP today,
-	// and browsers drop Secure cookies on HTTP, so login would stop working.
-	cookie := &http.Cookie{
-		Name:     "auth_token",
-		Value:    signed,
-		Path:     "/",
-		Expires:  expiresAt,
-		HttpOnly: true,
-		Secure:   false,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   3600 * 24,
-	}
-
-	return http.StatusOK, responses.PlayerLoginResponse{Player: &dto.Player{Id: player.ID, Username: player.Username}}, cookie
+	return http.StatusOK, responses.PlayerLoginResponse{Player: &dto.Player{Id: player.ID, Username: player.Username}}, authentication.SessionCookie(signed, expiresAt)
 }
 
 func PlayerByID(playerID uint) (int, responses.PlayerByCookieResponse) {

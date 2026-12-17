@@ -28,8 +28,9 @@ func signTestToken(t *testing.T, method jwt.SigningMethod, claims jwt.MapClaims,
 	return signed
 }
 
+// unexpiredClaims carries a token ID, because the middleware refuses tokens without one.
 func unexpiredClaims(subject string) jwt.MapClaims {
-	return jwt.MapClaims{"sub": subject, "exp": time.Now().Add(time.Hour).Unix()}
+	return jwt.MapClaims{"sub": subject, "jti": "middleware-test-session", "exp": time.Now().Add(time.Hour).Unix()}
 }
 
 func newTestRequest(token string) *http.Request {
@@ -54,6 +55,7 @@ func performProtectedRequest(request *http.Request) *httptest.ResponseRecorder {
 }
 
 func TestAuthMiddlewareAcceptsValidTokens(t *testing.T) {
+	newRevocationTestRedis(t)
 	token := signTestToken(t, jwt.SigningMethodHS256, unexpiredClaims("7"), useTestJwtSecret(t))
 	bearer := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	bearer.Header.Set("Authorization", "Bearer "+token)
@@ -88,6 +90,7 @@ func TestAuthMiddlewareRejectsInvalidTokens(t *testing.T) {
 		{name: "other HMAC algorithm", token: signTestToken(t, jwt.SigningMethodHS512, unexpiredClaims("7"), secret), error: "invalid token"},
 		{name: "unsigned", token: signTestToken(t, jwt.SigningMethodNone, unexpiredClaims("7"), jwt.UnsafeAllowNoneSignatureType), error: "invalid token"},
 		{name: "missing subject", token: signTestToken(t, jwt.SigningMethodHS256, jwt.MapClaims{"exp": time.Now().Add(time.Hour).Unix()}, secret), error: "invalid token subject"},
+		{name: "missing token ID", token: signTestToken(t, jwt.SigningMethodHS256, jwt.MapClaims{"sub": "7", "exp": time.Now().Add(time.Hour).Unix()}, secret), error: "invalid token"},
 		{name: "SQL after player ID", token: signTestToken(t, jwt.SigningMethodHS256, unexpiredClaims("7 UNION SELECT id, password FROM players -- "), secret), error: "invalid user id in token"},
 		{name: "letters after player ID", token: signTestToken(t, jwt.SigningMethodHS256, unexpiredClaims("7abc"), secret), error: "invalid user id in token"},
 		{name: "negative player ID", token: signTestToken(t, jwt.SigningMethodHS256, unexpiredClaims("-7"), secret), error: "invalid user id in token"},

@@ -70,7 +70,7 @@ func newMySQLConcurrencyDB(t *testing.T) *gorm.DB {
 	// catalog fields. Keep separate connections available for competing requests.
 	execServiceTestSQL(t, db,
 		`CREATE TABLE players (id BIGINT UNSIGNED PRIMARY KEY, age_id INTEGER DEFAULT 1) ENGINE=InnoDB`,
-		`CREATE TABLE maps (id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB`,
+		`CREATE TABLE maps (id BIGINT UNSIGNED PRIMARY KEY, width INT, length INT) ENGINE=InnoDB`,
 		`CREATE TABLE building_categories (id BIGINT UNSIGNED PRIMARY KEY, name VARCHAR(50)) ENGINE=InnoDB`,
 		`CREATE TABLE buildings (id BIGINT UNSIGNED PRIMARY KEY, age_id INTEGER DEFAULT 1, name VARCHAR(50), width INT, length INT,
 			building_category_id BIGINT UNSIGNED) ENGINE=InnoDB`,
@@ -96,7 +96,7 @@ func newMySQLConcurrencyDB(t *testing.T) *gorm.DB {
 			item_id BIGINT UNSIGNED, quantity INT, created_at DATETIME(6), updated_at DATETIME(6),
 			UNIQUE KEY idx_pii_player_inventory_item (player_inventory_id, item_id)) ENGINE=InnoDB`,
 		`INSERT INTO players (id) VALUES (1), (2), (3), (4), (5), (6), (7), (8)`,
-		`INSERT INTO maps VALUES (1), (2)`,
+		`INSERT INTO maps (id, width, length) VALUES (1, 50, 50), (2, 50, 50)`,
 		`INSERT INTO building_categories VALUES (1, 'Production')`,
 		`INSERT INTO buildings (id,name,width,length,building_category_id) VALUES (30, 'Sawmill', 2, 2, 1)`,
 		`INSERT INTO building_levels (id, building_id, level) VALUES (31, 30, 1)`,
@@ -174,25 +174,42 @@ func TestMySQLConcurrentProductionStartsShareOneSlot(t *testing.T) {
 	}
 }
 
-func TestMySQLConcurrentPlayersCannotPlaceOverlappingBuildings(t *testing.T) {
-	for _, differentOrigins := range []bool{false, true} {
-		t.Run(fmt.Sprintf("different_origins=%t", differentOrigins), func(t *testing.T) {
-			db := newMySQLConcurrencyDB(t)
-			statuses := concurrentServiceCalls(8, func(i int) int {
-				coordinate := 2
-				if differentOrigins {
-					coordinate += i % 2 // 2x2 footprints overlap at (3,3).
-				}
-				status, _ := AddPlayerBuilding(uint(i+1), requests.AddBuildingRequest{
-					BuildingID: 30, MapID: 1, X: coordinate, Y: coordinate,
-				})
-				return status
-			})
-			requireOneSuccess(t, statuses, http.StatusCreated, http.StatusBadRequest)
-			if count := countPlayerBuildings(t, db); count != 1 {
-				t.Fatalf("persisted %d overlapping buildings, want one", count)
-			}
+// Overlap is checked per player, so concurrent placements by one player must still
+// leave only one of any overlapping pair.
+func TestMySQLConcurrentPlacementsByOnePlayerCannotOverlap(t *testing.T) {
+	db := newMySQLConcurrencyDB(t)
+	statuses := concurrentServiceCalls(8, func(i int) int {
+		coordinate := 2
+		if i%2 == 1 {
+			coordinate = 3 // 2x2 footprints from (2,2) and (3,3) overlap at (3,3).
+		}
+		status, _ := AddPlayerBuilding(1, requests.AddBuildingRequest{
+			BuildingID: 30, MapID: 1, X: coordinate, Y: coordinate,
 		})
+		return status
+	})
+	requireOneSuccess(t, statuses, http.StatusCreated, http.StatusBadRequest)
+	if count := countPlayerBuildings(t, db); count != 1 {
+		t.Fatalf("persisted %d overlapping buildings for one player, want one", count)
+	}
+}
+
+// Different players may build on the same tiles, so none of these placements conflict.
+func TestMySQLConcurrentPlayersCanShareAFootprint(t *testing.T) {
+	db := newMySQLConcurrencyDB(t)
+	statuses := concurrentServiceCalls(8, func(i int) int {
+		status, _ := AddPlayerBuilding(uint(i+1), requests.AddBuildingRequest{
+			BuildingID: 30, MapID: 1, X: 2, Y: 2,
+		})
+		return status
+	})
+	for i, status := range statuses {
+		if status != http.StatusCreated {
+			t.Fatalf("player %d status = %d, want %d; statuses=%v", i+1, status, http.StatusCreated, statuses)
+		}
+	}
+	if count := countPlayerBuildings(t, db); count != 8 {
+		t.Fatalf("persisted %d buildings, want one per player", count)
 	}
 }
 

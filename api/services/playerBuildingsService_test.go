@@ -52,8 +52,8 @@ func newBuildingTestDB(t *testing.T) *gorm.DB {
 		`CREATE TABLE building_levels (build_time_seconds INTEGER DEFAULT 60, id INTEGER PRIMARY KEY, building_id INTEGER, level INTEGER, capacity INTEGER DEFAULT 0,
 			population_capacity INTEGER DEFAULT 0, population_cost INTEGER DEFAULT 0)`,
 		`CREATE TABLE players (id INTEGER PRIMARY KEY, age_id INTEGER DEFAULT 1)`,
-		`CREATE TABLE maps (id INTEGER PRIMARY KEY)`,
-		`INSERT INTO maps (id) VALUES (1), (2)`,
+		`CREATE TABLE maps (id INTEGER PRIMARY KEY, width INTEGER, length INTEGER)`,
+		`INSERT INTO maps (id, width, length) VALUES (1, 50, 50), (2, 50, 50)`,
 		`CREATE TABLE building_construction_costs (id INTEGER PRIMARY KEY, building_id INTEGER, item_id INTEGER, quantity INTEGER)`,
 		`CREATE TABLE player_buildings (upgrade_level_id INTEGER, upgrade_finishes_at BIGINT, upgrade_population_reserved INTEGER DEFAULT 0, id INTEGER PRIMARY KEY, player_id INTEGER, building_id INTEGER, map_id INTEGER,
 			building_level_id INTEGER, x INTEGER, y INTEGER, created_at DATETIME, updated_at DATETIME)`,
@@ -224,7 +224,7 @@ func TestAddPlayerBuildingPreservesPlacementValidation(t *testing.T) {
 		{
 			name: "overlapping building",
 			setup: `INSERT INTO player_buildings (id, player_id, building_id, map_id, building_level_id, x, y)
-				VALUES (1, 2, 30, 1, 31, 2, 3)`,
+				VALUES (1, 1, 30, 1, 31, 2, 3)`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

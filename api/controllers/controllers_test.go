@@ -84,6 +84,7 @@ func useAuthenticationTestSecret(t *testing.T) {
 func performPlayerRequest(t *testing.T, playerID uint, method, route, target, body string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
 	t.Helper()
 	useAuthenticationTestSecret(t)
+	ensureControllerTestRedis(t)
 	cookie := authenticationTestCookie(t, strconv.FormatUint(uint64(playerID), 10), time.Now().Add(time.Hour), authentication.JwtSecret)
 	router := gin.New()
 	router.Handle(method, route, (&authentication.Server{}).AuthMiddleware(), handler)
@@ -146,6 +147,15 @@ func newControllerTestCache(t *testing.T) *controllerTestCache {
 		}
 	})
 	return cache
+}
+
+// ensureControllerTestRedis installs the cache fake unless the test already did. The
+// auth middleware checks revocation in Redis, so every request through it needs one.
+func ensureControllerTestRedis(t *testing.T) {
+	t.Helper()
+	if redisClient.RDB == nil {
+		newControllerTestCache(t)
+	}
 }
 
 func (c *controllerTestCache) Set(key, value string) {
@@ -211,6 +221,42 @@ func (c *controllerTestCache) ProcessHook(redis.ProcessHook) redis.ProcessHook {
 			default:
 			}
 			cmd.(*redis.StatusCmd).SetVal("OK")
+			return nil
+		case "incr":
+			key := cmd.Args()[1].(string)
+			c.mu.Lock()
+			count, _ := strconv.ParseInt(c.values[key], 10, 64)
+			count++
+			c.values[key] = strconv.FormatInt(count, 10)
+			c.mu.Unlock()
+			cmd.(*redis.IntCmd).SetVal(count)
+			return nil
+		case "expire":
+			// Expiry is not emulated: a counter lives until it is deleted.
+			cmd.(*redis.BoolCmd).SetVal(true)
+			return nil
+		case "exists":
+			c.mu.Lock()
+			var count int64
+			for _, arg := range cmd.Args()[1:] {
+				if _, ok := c.values[arg.(string)]; ok {
+					count++
+				}
+			}
+			c.mu.Unlock()
+			cmd.(*redis.IntCmd).SetVal(count)
+			return nil
+		case "del":
+			c.mu.Lock()
+			var count int64
+			for _, arg := range cmd.Args()[1:] {
+				if _, ok := c.values[arg.(string)]; ok {
+					delete(c.values, arg.(string))
+					count++
+				}
+			}
+			c.mu.Unlock()
+			cmd.(*redis.IntCmd).SetVal(count)
 			return nil
 		default:
 			err := fmt.Errorf("unsupported controller cache command: %s", cmd.Name())

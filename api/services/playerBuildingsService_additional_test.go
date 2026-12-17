@@ -3,6 +3,7 @@ package services
 import (
 	"API/api/dto"
 	"API/models"
+	"math"
 	"net/http"
 	"reflect"
 	"testing"
@@ -227,19 +228,23 @@ func TestAddPlayerBuildingValidatesRectangularFootprint(t *testing.T) {
 	for _, tc := range []struct {
 		name, terrainChange, wantError string
 		existing                       bool
+		existingPlayer                 uint
 		existingX, existingY           int
 		existingMap                    uint
 	}{
 		{name: "all six grass and dirt tiles"},
 		{name: "missing far corner", terrainChange: "DELETE FROM terrains WHERE map_id = 1 AND x = 3 AND y = 5", wantError: "some terrain tiles are missing"},
 		{name: "invalid middle tile", terrainChange: "UPDATE terrains SET tile_id = 3 WHERE map_id = 1 AND x = 3 AND y = 4", wantError: "building can only be placed on grass or dirt tiles, found water at position (3, 4)"},
-		{name: "overlap at new far corner", existing: true, existingX: 3, existingY: 5, existingMap: 1, wantError: "building overlaps with an existing building"},
-		{name: "overlap at existing far corner", existing: true, existingX: 1, existingY: 1, existingMap: 1, wantError: "building overlaps with an existing building"},
-		{name: "adjacent right", existing: true, existingX: 4, existingY: 3, existingMap: 1},
-		{name: "adjacent below", existing: true, existingX: 2, existingY: 6, existingMap: 1},
-		{name: "adjacent left", existing: true, existingX: 0, existingY: 3, existingMap: 1},
-		{name: "adjacent above", existing: true, existingX: 2, existingY: 0, existingMap: 1},
-		{name: "same coordinates on another map", existing: true, existingX: 2, existingY: 3, existingMap: 2},
+		{name: "overlap at new far corner", existing: true, existingPlayer: 1, existingX: 3, existingY: 5, existingMap: 1, wantError: "building overlaps with an existing building"},
+		{name: "overlap at existing far corner", existing: true, existingPlayer: 1, existingX: 1, existingY: 1, existingMap: 1, wantError: "building overlaps with an existing building"},
+		{name: "adjacent right", existing: true, existingPlayer: 1, existingX: 4, existingY: 3, existingMap: 1},
+		{name: "adjacent below", existing: true, existingPlayer: 1, existingX: 2, existingY: 6, existingMap: 1},
+		{name: "adjacent left", existing: true, existingPlayer: 1, existingX: 0, existingY: 3, existingMap: 1},
+		{name: "adjacent above", existing: true, existingPlayer: 1, existingX: 2, existingY: 0, existingMap: 1},
+		{name: "same coordinates on another map", existing: true, existingPlayer: 1, existingX: 2, existingY: 3, existingMap: 2},
+		// Overlap is checked against the placing player's own buildings only.
+		{name: "another player's building on the footprint", existing: true, existingPlayer: 2, existingX: 2, existingY: 3, existingMap: 1},
+		{name: "another player's building overlapping the far corner", existing: true, existingPlayer: 2, existingX: 3, existingY: 5, existingMap: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newBuildingTestDB(t)
@@ -258,7 +263,7 @@ func TestAddPlayerBuildingValidatesRectangularFootprint(t *testing.T) {
 			}
 			if tc.existing {
 				if err := db.Exec(`INSERT INTO player_buildings (id, player_id, building_id, map_id, building_level_id, x, y)
-					VALUES (10, 2, 30, ?, 31, ?, ?)`, tc.existingMap, tc.existingX, tc.existingY).Error; err != nil {
+					VALUES (10, ?, 30, ?, 31, ?, ?)`, tc.existingPlayer, tc.existingMap, tc.existingX, tc.existingY).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -287,6 +292,39 @@ func TestAddPlayerBuildingValidatesRectangularFootprint(t *testing.T) {
 			if !reflect.DeepEqual(after.Inventories, before.Inventories) ||
 				(tc.existing && !reflect.DeepEqual(after.Buildings[0], before.Buildings[0])) {
 				t.Fatal("placement changed an existing building or storage inventory")
+			}
+		})
+	}
+}
+
+// The fixture map is 50x50 and the building 1x1, so the last valid origin is (49, 49).
+// Huge coordinates must be refused by the bounds check, not overflow into a valid position.
+func TestAddPlayerBuildingRejectsFootprintOutsideTheMap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		x, y int
+	}{
+		{name: "past the east edge", x: 50, y: 3},
+		{name: "past the south edge", x: 2, y: 50},
+		{name: "largest integer on x", x: math.MaxInt, y: 3},
+		{name: "largest integer on both axes", x: math.MaxInt, y: math.MaxInt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := newBuildingTestDB(t)
+			execBuildingTestSQL(t, db,
+				`INSERT INTO building_construction_costs (building_id, item_id, quantity) VALUES (30, 7, 1)`,
+				`INSERT INTO player_inventories (id, player_id, capacity) VALUES (10, 1, 100)`,
+				`INSERT INTO player_inventory_items (id, player_inventory_id, item_id, quantity) VALUES (1, 10, 7, 10)`,
+			)
+			before := snapshotBuildingTest(t, db)
+			request := buildingTestRequest()
+			request.X, request.Y = tc.x, tc.y
+			status, response := AddPlayerBuilding(1, request)
+			if status != http.StatusBadRequest || response.Error != "building is outside the map" || response.PlayerBuilding != nil {
+				t.Fatalf("status = %d, response = %+v", status, response)
+			}
+			if !reflect.DeepEqual(snapshotBuildingTest(t, db), before) {
+				t.Fatal("rejected placement changed buildings or inventory")
 			}
 		})
 	}

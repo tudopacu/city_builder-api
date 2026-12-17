@@ -5,6 +5,8 @@ import (
 	"API/api/dto/requests"
 	"API/authentication"
 	"API/models"
+	"context"
+	"errors"
 	"net/http"
 	"reflect"
 	"strings"
@@ -135,6 +137,8 @@ func TestRegisterReturnsStorageErrors(t *testing.T) {
 
 func TestLoginReturnsPlayerAndSignedExpiringCookie(t *testing.T) {
 	useAuthenticationServiceTestSecret(t)
+	// Secure is opt-in, so the default must not drop the cookie over plain HTTP.
+	t.Setenv("AUTH_COOKIE_SECURE", "")
 	db := newAuthenticationServiceTestDB(t)
 	seedAuthenticationServicePlayer(t, db)
 	before := time.Now()
@@ -149,6 +153,9 @@ func TestLoginReturnsPlayerAndSignedExpiringCookie(t *testing.T) {
 	if !cookie.HttpOnly {
 		t.Error("login cookie is not HttpOnly, so page scripts could read the session token")
 	}
+	if cookie.Secure {
+		t.Error("login cookie is Secure without AUTH_COOKIE_SECURE=true")
+	}
 	if cookie.Expires.Before(before.Add(24*time.Hour)) || cookie.Expires.After(after.Add(24*time.Hour)) {
 		t.Fatalf("cookie expiry = %v, want 24 hours after login", cookie.Expires)
 	}
@@ -161,6 +168,10 @@ func TestLoginReturnsPlayerAndSignedExpiringCookie(t *testing.T) {
 	}
 	if claims.Subject != "7" || claims.ExpiresAt == nil || claims.IssuedAt == nil {
 		t.Fatalf("unexpected token claims: %+v", claims)
+	}
+	// The ID is what logout revokes, so every login token must carry one.
+	if claims.ID == "" {
+		t.Fatal("login token has no jti, so logout could not revoke it")
 	}
 	if !claims.ExpiresAt.Time.Equal(cookie.Expires.Truncate(time.Second)) {
 		t.Fatalf("token expiry = %v, cookie expiry = %v", claims.ExpiresAt.Time, cookie.Expires)
@@ -222,5 +233,124 @@ func TestPlayerByIDReturnsMissingPlayerError(t *testing.T) {
 				t.Fatalf("PlayerByID = (%d, %+v), want missing player", status, response)
 			}
 		})
+	}
+}
+
+func loginThrottleRequest(username, password string) requests.PlayerLoginRequest {
+	return requests.PlayerLoginRequest{Username: username, Password: password}
+}
+
+// Once the limit is reached the correct password is refused too, so guessing stops.
+func TestLoginWithThrottleLocksUsernameAfterMaxAttempts(t *testing.T) {
+	useAuthenticationServiceTestSecret(t)
+	db := newAuthenticationServiceTestDB(t)
+	seedAuthenticationServicePlayer(t, db)
+	cache := newServiceTestCache(t)
+
+	for attempt := 1; attempt <= maxLoginAttempts; attempt++ {
+		status, response, cookie := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "wrong-password"))
+		if status != http.StatusUnauthorized || response.Error != "Invalid credentials" || cookie != nil {
+			t.Fatalf("attempt %d = (%d, %+v, %v), want invalid credentials", attempt, status, response, cookie)
+		}
+	}
+	status, response, cookie := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "correct-password"))
+	if status != http.StatusTooManyRequests || response.Error != "Too many login attempts. Try again later." || response.Player != nil || cookie != nil {
+		t.Fatalf("locked login = (%d, %+v, %v), want 429 without a cookie", status, response, cookie)
+	}
+	if !cache.has(loginAttemptsKey("builder")) {
+		t.Fatal("attempt counter was not stored")
+	}
+}
+
+func TestLoginWithThrottleClearsCounterOnSuccess(t *testing.T) {
+	useAuthenticationServiceTestSecret(t)
+	db := newAuthenticationServiceTestDB(t)
+	seedAuthenticationServicePlayer(t, db)
+	cache := newServiceTestCache(t)
+
+	for attempt := 1; attempt < maxLoginAttempts; attempt++ {
+		LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "wrong-password"))
+	}
+	status, _, cookie := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "correct-password"))
+	if status != http.StatusOK || cookie == nil {
+		t.Fatalf("login before the limit = (%d, %v), want success with a cookie", status, cookie)
+	}
+	if cache.has(loginAttemptsKey("builder")) {
+		t.Fatal("successful login did not clear the attempt counter")
+	}
+	// A new window gives the full allowance again.
+	for attempt := 1; attempt <= maxLoginAttempts; attempt++ {
+		if status, _, _ := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "wrong-password")); status != http.StatusUnauthorized {
+			t.Fatalf("attempt %d after reset = %d, want 401", attempt, status)
+		}
+	}
+	if status, _, _ := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "wrong-password")); status != http.StatusTooManyRequests {
+		t.Fatalf("attempt past the new limit = %d, want 429", status)
+	}
+}
+
+func TestLoginWithThrottleSharesCounterAcrossUsernameSpellings(t *testing.T) {
+	useAuthenticationServiceTestSecret(t)
+	db := newAuthenticationServiceTestDB(t)
+	seedAuthenticationServicePlayer(t, db)
+	newServiceTestCache(t)
+
+	spellings := []string{"builder", "Builder", " builder ", "BUILDER"}
+	for attempt := 1; attempt <= maxLoginAttempts; attempt++ {
+		username := spellings[attempt%len(spellings)]
+		if status, _, _ := LoginWithThrottle(context.Background(), loginThrottleRequest(username, "wrong-password")); status != http.StatusUnauthorized {
+			t.Fatalf("attempt %d as %q = %d, want 401", attempt, username, status)
+		}
+	}
+	if status, _, _ := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "correct-password")); status != http.StatusTooManyRequests {
+		t.Fatalf("login after spelling variants = %d, want 429 from the shared counter", status)
+	}
+}
+
+// Unknown usernames are counted too, so the limit gives no hint about which usernames exist.
+func TestLoginWithThrottleLimitsUnknownUsernames(t *testing.T) {
+	useAuthenticationServiceTestSecret(t)
+	db := newAuthenticationServiceTestDB(t)
+	seedAuthenticationServicePlayer(t, db)
+	newServiceTestCache(t)
+
+	for attempt := 1; attempt <= maxLoginAttempts; attempt++ {
+		status, response, _ := LoginWithThrottle(context.Background(), loginThrottleRequest("ghost", "any-password"))
+		if status != http.StatusUnauthorized || response.Error != "Invalid credentials" {
+			t.Fatalf("attempt %d = (%d, %+v), want the same 401 as a wrong password", attempt, status, response)
+		}
+	}
+	if status, _, _ := LoginWithThrottle(context.Background(), loginThrottleRequest("ghost", "any-password")); status != http.StatusTooManyRequests {
+		t.Fatalf("attempt past the limit for an unknown user = %d, want 429", status)
+	}
+}
+
+// Without a working counter the limit cannot be enforced, so the login is refused
+// instead of running unlimited, even with the correct password.
+func TestLoginWithThrottleRefusesLoginWhenCounterIsUnavailable(t *testing.T) {
+	useAuthenticationServiceTestSecret(t)
+	db := newAuthenticationServiceTestDB(t)
+	seedAuthenticationServicePlayer(t, db)
+	cache := newServiceTestCache(t)
+	cache.commandErr = errors.New("connection refused")
+
+	status, response, cookie := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "correct-password"))
+	if status != http.StatusServiceUnavailable || response.Error != "Login is temporarily unavailable" || response.Player != nil || cookie != nil {
+		t.Fatalf("login = (%d, %+v, %v), want 503 without a player or cookie", status, response, cookie)
+	}
+}
+
+// A failed counter reset only delays the next lockout, so it must not fail a valid login.
+func TestLoginWithThrottleSucceedsWhenCounterResetFails(t *testing.T) {
+	useAuthenticationServiceTestSecret(t)
+	db := newAuthenticationServiceTestDB(t)
+	seedAuthenticationServicePlayer(t, db)
+	cache := newServiceTestCache(t)
+	cache.commandErr = errors.New("connection reset")
+	cache.failCommand = "del"
+
+	status, response, cookie := LoginWithThrottle(context.Background(), loginThrottleRequest("builder", "correct-password"))
+	if status != http.StatusOK || response.Error != "" || cookie == nil {
+		t.Fatalf("login = (%d, %+v, %v), want success despite the failed reset", status, response, cookie)
 	}
 }
